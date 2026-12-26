@@ -114,7 +114,7 @@ app.whenReady().then(async () => {
   ok(Math.abs(g.mainL - g.railR) <= 2, '主区紧贴侧栏右侧（并排布局，不是浮层）', 'main.left=' + g.mainL + ' / rail.right=' + g.railR);
   ok(g.mainW + g.railW >= g.winW - 6, '侧栏 + 主区铺满窗口宽度', 'main=' + g.mainW + ' + rail=' + g.railW + ' / win=' + g.winW);
   const cnt = await run(`document.querySelectorAll('#railNav .rail-btn').length`);
-  ok(cnt === 11, '侧栏 11 个按钮齐全', String(cnt));
+  ok(cnt === 11, '侧栏 11 个按钮齐全（1.4.25 移除了「成就」）', String(cnt));
   await shot('restore-left-dark.png');
 
   /* ---------- 3. 鼠标乱晃也不会收起（自动隐藏逻辑真的没了） ---------- */

@@ -11,7 +11,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const lines = [];
 const ok = (c, n, e) => lines.push((c ? 'PASS ' : 'FAIL ') + n + (e !== undefined ? ' · ' + e : ''));
 
-ok(!!window.BEDROCK, 'bedrock.js 已随包加载');
+/* 1.4.18：bedrock.js 按需加载 —— 深色启动时不该已经解析它，切过去时才拉（脚本在 asar 里） */
+ok(typeof window.ensureBedrockScript === 'function' && typeof window.BEDROCK === 'undefined',
+  '深色启动时不加载基岩版脚本（打包版内按需拉取）');
 
 /* ---- 主题入口（1.3.1：基岩版挪进「实验性功能」分区） ---- */
 const opts = Array.from(document.querySelectorAll('#themeGrid .theme-opt')).map(b => b.dataset.theme);
@@ -19,7 +21,8 @@ ok(opts.length === 2 && !opts.includes('bedrock'), '界面主题只剩浅色 / �
 ok(!!document.getElementById('btnBedrockTheme'), '「实验性功能」里有基岩版开关');
 
 document.getElementById('btnBedrockTheme').click();
-await sleep(1200);
+await sleep(1600);
+ok(!!window.BEDROCK && typeof window.bdBoot === 'function', '切到基岩版后脚本已加载');
 
 const d = {
   theme: S.config.theme,
@@ -115,7 +118,7 @@ const st = {
   ttl: (document.querySelector('#bdSheet .bd-ttl') || {}).textContent
 };
 ok(st.on && st.ttl === '设置', '设置弹层能打开', st.ttl);
-ok(st.tabs === 6 && st.panes === 6 && !st.func, '6 个页签 / 6 个面板（诊断独立、没有「功能」）', st.tabs + '/' + st.panes);
+ok(st.tabs === 15 && st.panes === 15 && !st.func, '15 个页签 / 15 个面板（1.4.16 每个功能独立一页）', st.tabs + '/' + st.panes);
 
 /* 音效开关真的写配置：关掉后 playSfx 必须拒绝（也顺便保证不发声） */
 document.querySelector('#bdSheet .bd-tab[data-tab="sound"]').click();
@@ -173,8 +176,11 @@ document.querySelector('#bdSheet .bd-tab[data-tab="look"]').click();
 await sleep(260);
 ok(document.querySelectorAll('#bdSheet .bd-segbtn[data-set="theme"]').length === 0,
   '打包版界面页也没有主题切换按钮');
-ok(!!document.getElementById('bdStartPage') && /实验性功能/.test(document.getElementById('bdSheet').textContent),
-  '只显示当前外观 + 启动页，并指明回普通模式去「实验性功能」');
+/* 1.4.16：连「去实验性功能关主题」这句也删了 —— 唯一出口是主菜单左上角那个开关 */
+ok(!/实验性功能/.test(document.getElementById('bdSheet').textContent) &&
+   document.querySelectorAll('#bdSheet .bd-segbtn[data-set="uiDensity"]').length === 3 &&
+   document.querySelectorAll('#bdSheet .bd-segbtn[data-set="uiScale"]').length === 4,
+  '界面页只显示外观 + 密度 / 缩放，不再引导去普通设置');
 
 /* 唯一出口仍然在启动器设置里（普通模式那一侧没被动过） */
 const exitBtn = String((document.getElementById('btnBedrockThemeTx') || {}).textContent || '');

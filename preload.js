@@ -15,6 +15,20 @@ contextBridge.exposeInMainWorld('lmc', {
   savesRename: (p) => ipcRenderer.invoke('saves:rename', p),
   savesPreview: (p) => ipcRenderer.invoke('saves:preview', p),
   savesDelete: (p) => ipcRenderer.invoke('saves:delete', p),
+  /* 存档备份（1.4.16 设置页「存档与备份」）：立即备份 / 备份概况 / 打开备份目录 */
+  savesBackup: () => ipcRenderer.invoke('saves:backup'),
+  savesBackupInfo: () => ipcRenderer.invoke('saves:backup-info'),
+  savesBackupOpen: () => ipcRenderer.invoke('saves:backup-open'),
+  /* 数据目录 / 日志目录 / 清空日志 / 代理连通性 / 导出诊断包 */
+  dataOpenDir: () => ipcRenderer.invoke('data:open-dir'),
+  logOpenDir: () => ipcRenderer.invoke('log:open-dir'),
+  logClear: () => ipcRenderer.invoke('log:clear'),
+  proxyTest: () => ipcRenderer.invoke('proxy:test'),
+  diagBundle: () => ipcRenderer.invoke('diag:bundle'),
+  /* 启动耗时打点（1.4.18）：渲染层把几个节点的时间戳一次性报到主进程写日志 */
+  bootMarks: (arr) => ipcRenderer.send('boot:marks', arr),
+  /* 界面缩放（设置 → 界面）：交给 Chromium 的页面缩放，不用 CSS zoom */
+  setUiZoom: (f) => ipcRenderer.invoke('win:zoom', f),
   getManifest: () => ipcRenderer.invoke('manifest:get'),
   /* force=true 表示本次调用要求「实时查询」：主进程侧无任何兼容性缓存，每次都会真实访问上游 */
   loaderProbe: (kind, gameVer, force) => ipcRenderer.invoke('loader:probe', kind, gameVer, !!force),
@@ -166,6 +180,8 @@ contextBridge.exposeInMainWorld('lmc', {
     const ON_CHANNELS = [
       'app:status', 'app:toast', 'install:progress', 'install:speed', 'install:done', 'install:incomplete',
       'launch:log', 'launch:exit', 'launch:stage', 'mp:progress', 'mp:mods-progress', 'win:maximized',
+      /* 1.5.0：小C 让启动器切页面（主进程 → 主窗口，单向） */
+      'xiaoc:goto',
       'server:log', 'server:progress', 'server:state', 'diag:repair-progress',
       'update:progress', 'update:available', 'account:ms-progress', 'plugin:cfg-changed',
       'translator:progress', 'translator:drop'

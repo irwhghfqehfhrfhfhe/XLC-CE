@@ -3,7 +3,24 @@
  * Xero Lite Craft Launcher (XLC) - Electron 主进程
  * 版本清单(官方/BMCLAPI 双源) · 资源下载 · 本地导入 · 游戏启动
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, session } = require('electron');
+/* ---------------- 启动耗时打点（1.4.18） ----------------
+   进程一开张就记 T0，之后每个关键阶段落一条 `[boot] +123ms` ——
+   「启动慢」到底慢在解包 / 主进程 / 页面解析 / 首帧，日志里一眼能看出来。
+   开销只有几次 Date.now()，常驻不影响正常使用。 */
+const BOOT_T0 = Date.now();
+let BOOT_LAST = BOOT_T0;
+const BOOT_EARLY = [];
+function bootMark(tag, extra) {
+  const n = Date.now();
+  const total = n - BOOT_T0;
+  const step = n - BOOT_LAST;
+  BOOT_LAST = n;
+  const line = '+ ' + total + 'ms (Δ' + step + ') ' + tag + (extra ? ' · ' + extra : '');
+  BOOT_EARLY.push(line);
+  try { console.log('[boot] ' + line); } catch (_) {}
+}
+bootMark('main-enter');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, session, Menu, Tray, Notification } = require('electron');
 // 保险：若 ELECTRON_RUN_AS_NODE 被污染，require('electron') 会返回路径字符串而非 API
 if (typeof ipcMain === 'undefined' || !app) {
   console.error('[XLC] 错误：Electron 以纯 Node 模式运行（请清除环境变量 ELECTRON_RUN_AS_NODE 后重试）');
@@ -98,6 +115,20 @@ if (SMOKE_EARLY && !process.env.LMC_DATA_DIR && !process.env.LMC_SMOKE_DATA_DIR)
   try { DATA_DIR = path.join(os.tmpdir(), 'xlc-smoke-data-' + process.pid); } catch (_) {}
 }
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
+/* ---------------- 浏览器缓存目录固定在数据目录里（1.4.18） ----------------
+   Electron 默认把 Chromium 的 profile 放在 %APPDATA%\<productName>，而我们的 productName
+   带版本号（「XLC CE Launcher 1.4.17」）—— 每发一版就换一个新目录：
+   代码缓存（V8 Code Cache）、GPU 着色器缓存、界面用到的 localStorage 全部从零开始，
+   表现就是「更新完第一次打开特别慢」，且 %APPDATA% 里越堆越多同名文件夹。
+   现在统一落到 XLC数据/browser（便携版跟着 exe 走，卸载即清），跨版本复用缓存。
+   自测进程不动（它已经指向了自己的临时 profile）。 */
+if (!SMOKE_EARLY) {
+  try {
+    const profDir = path.join(DATA_DIR, 'browser');
+    fs.mkdirSync(profDir, { recursive: true });
+    app.setPath('userData', profDir);
+  } catch (_) {}
+}
 /* 自测进程一律「无窗口」运行：
    窗口照常创建（渲染进程 / IPC / 截图都是真的），但绝不 show()。
    否则跑一次测试就在用户桌面上弹一个启动器窗口，测试若被中断（父进程被杀 / 超时）
@@ -119,8 +150,13 @@ const CONFIG_PATH = path.join(DATA_DIR, 'lmc.config.json');
 /* 旧数据（exe 旁 LMC数据 或 %APPDATA%\LMC Launcher / XLC Launcher）一次性搬到新数据目录
    （仅复制不删除原件）。最后一项是给「1.1 便携版把数据写到 %APPDATA% 回退目录」的用户兜底 —— 
    数据目录修好之后他们会在 exe 旁重新起一份，旧配置顺手带过来，省得重新填一遍。 */
+/* 自测专用：LMC_SMOKE_NO_LEGACY=1 时跳过旧数据搬迁。
+   为什么需要：旧数据搬迁会把 %APPDATA%\XLC Launcher 里的配置复制进本次数据目录，
+   于是「配置文件原本不存在」这个判定永远为假 —— 打包版就没法测全新安装的首次启动提示了。
+   只在自测进程（SMOKE_EARLY）里生效，正常使用完全不受影响。 */
+const SKIP_LEGACY_MIGRATION = SMOKE_EARLY && process.env.LMC_SMOKE_NO_LEGACY === '1';
 try {
-  if (app.isPackaged) {
+  if (app.isPackaged && !SKIP_LEGACY_MIGRATION) {
     const legacies = [
       path.join(exeBaseDir(), 'LMC数据'),
       path.join(app.getPath('appData'), 'LMC Launcher'),
@@ -150,7 +186,7 @@ try {
    —— 所以 1.1-pre1 比 1.1-snapshot2 新，装快照版的用户能收到这次更新。
    ⚠️ 1.0 老客户端只认「正式版形态」（带 snapshot/beta/pre/rc 的一律当 0 系列），
    要覆盖所有用户只能发这种纯版本号形态。 */
-const APP_VERSION = '1.4.15';
+const APP_VERSION = '1.6.0';
 
 /* ---------------- 诊断：启动器崩溃捕获 ---------------- */
 /* 同 logLine：自测进程的诊断记录也写到临时目录，不碰用户数据目录里的 boot.json / 崩溃记录 */
@@ -235,6 +271,8 @@ const DEFAULT_CONFIG = {
   railHidden: [],
   startPage: 'home',
   theme: 'dark',          // 界面主题：dark=深色 | light=浅色 | bedrock=基岩版主菜单（1.2.9）
+  /* 液态玻璃（1.6.0）：实时模糊 + 流动背景；开启后侧栏只保留 主页/下载/工具箱/设置 */
+  liquidGlass: false,
   /* 界面音效（1.2.9，基岩版主题的按钮点击声）：uiSound=总开关，uiSoundVol=0~1 音量。
      只有用户真的点了按钮才会响，不会自动播放。 */
   uiSound: true,
@@ -264,7 +302,33 @@ const DEFAULT_CONFIG = {
   /* 跳过快照版更新：开启后更新源上是快照 / 预发布 / 候选版时不再提示更新，只接受正式版 */
   skipPreviewUpdate: false,
   ignoredVersion: '',
-  lastUpdateCheck: 0
+  lastUpdateCheck: 0,
+  /* ---------------- 1.4.16 · 设置项扩充 ----------------
+     点「关闭」时窗口怎么处理：quit=退出启动器（默认） | tray=收进托盘继续在后台 */
+  closeAction: 'quit',
+  /* 下载 / 安装 / 启动完成时弹一条系统通知（关掉就完全不弹） */
+  notifyDone: true,
+  /* 界面密度：compact=紧凑 | normal=标准 | loose=宽松（只影响列表行高与卡片间距） */
+  uiDensity: 'normal',
+  /* 界面缩放百分比（90 / 100 / 110 / 125），只缩启动器自己的界面 */
+  uiScale: 100,
+  /* 存档自动备份：每次启动游戏前把当前实例的 saves 复制一份；backupKeep=保留份数 */
+  autoBackup: false,
+  backupKeep: 5,
+  /* 网络代理：system=跟随系统 | direct=直连 | custom=手动（proxyUrl 形如 http://127.0.0.1:7890） */
+  proxyMode: 'system',
+  proxyUrl: '',
+  /* 日志保留天数（0 = 不自动清理） */
+  logKeepDays: 14,
+  /* 自动检查更新的间隔：0=每次启动都查 | 1=每天 | 7=每周 | -1=从不 */
+  updateEvery: 1,
+  /* 首次安装的欢迎提示（1.4.19）：pending=还没感谢过（只在「配置文件原本不存在」的新装时写入），
+     done=已提示过 / 老用户升级（默认值就是 done，所以升级不会凭空冒出这个弹窗）。
+     渲染层点掉提示后通过 config:save 改成 done。 */
+  firstLaunchThanks: 'done',
+  /* 进度（1.4.22）：已解锁的进度 id 列表。空数组 ≠ 全新安装 —— 
+     老用户升级上来也是空，所以第一次启动会把该补的进度一次性补发（见 renderer 的 advCatchUp）。 */
+  advs: []
 };
 const PERSONALIZE_DIR = path.join(DATA_DIR, 'personalize');
 const BG_EXT_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
@@ -894,16 +958,22 @@ function loadConfig() {
   try { return Object.assign({}, DEFAULT_CONFIG, JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))); }
   catch (_) { return Object.assign({}, DEFAULT_CONFIG); }
 }
+/* 是不是「这台机器上第一次装」（配置文件原本不存在）：只有这种情况才弹「感谢你的下载，上帝」。
+   注意必须在 loadConfig() 之前判 —— 下面那个首次运行分支会立刻把配置文件写出来。 */
+const FRESH_INSTALL = !fs.existsSync(CONFIG_PATH);
 function saveConfigNow() {
   try { fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2)); } catch (_) {}
 }
 let config = loadConfig();
+bootMark('config-ready');
 /* 首次运行（照 PCL 的做法「点开就有文件」）：默认配置直接落盘。
  * 此时 XLC数据 / .minecraft / diagnostics 目录已在启动阶段建好，再加上这份 lmc.config.json，
  * 用户双击 exe 之后就能在它旁边看到一整套文件，而不是「打开一次什么都没留下」。
  * 这里故意不调 logLine —— LOG_DIR 在下方才声明，提前调用会踩 TDZ。 */
 try {
-  if (!fs.existsSync(CONFIG_PATH)) {
+  if (FRESH_INSTALL) {
+    /* 全新安装：把「首次欢迎提示」标记成待弹（老用户升级不会走到这里，配置里默认就是 done） */
+    config.firstLaunchThanks = 'pending';
     fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
     console.log('[首次运行] 已创建默认配置: ' + CONFIG_PATH);
   }
@@ -1048,6 +1118,8 @@ function logLine(s) {
       '[' + new Date().toISOString().replace('T', ' ').slice(0, 19) + '] ' + s + '\n');
   } catch (_) {}
 }
+/* 启动早期（logLine 还没定义时）的打点补写进日志 */
+try { for (const l of BOOT_EARLY) logLine('[boot] ' + l); BOOT_EARLY.length = 0; } catch (_) {}
 
 function toast(msg, type) { logLine('[toast:' + (type || 'ok') + '] ' + msg); send('app:toast', { msg, type: type || 'ok' }); }
 
@@ -1339,7 +1411,7 @@ const DL_RETRY = 3;   /* 每个 URL 最多重试次数（换源后重新计数�
 /* downloadTo(url, dest, expectSha1, cancelKey)：第 4 参加入安装任务的 key 后，
    取消那一刻会立刻掐断在途连接（而不是等这个文件下完），清理目录时才不会因为文件
    还被写句柄占着而删不掉（Windows 表现为 EBUSY/EPERM，留下半个目录）。 */
-async function downloadTo(url, dest, expectSha1, cancelKey) {
+async function downloadTo(url, dest, expectSha1, cancelKey, expectSize) {
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   const signal = installSignal(cancelKey);
   try {
@@ -1361,6 +1433,16 @@ async function downloadTo(url, dest, expectSha1, cancelKey) {
         const got = await downloadSingle(u, dest, null, signal, { noLenCheck: true });
         if (!expectSha1) return got;
         if (await sha1File(dest) === expectSha1) return got;
+        /* 容错：BMCLAPI 镜像偶尔会和官方清单的 sha1 对不上（同步滞后/文件被替换）。
+           这种情况下按 sha1 严格比对会让这个文件**永远补不上**（每次重试都失败），
+           用户看到的就是「提示补两个文件，100% 补不回来」。大小一致 + jar 结构完整就接受。 */
+        try {
+          const st = await fsp.stat(dest);
+          if (expectSize && st.size === expectSize && await zipLooksIntact(dest)) {
+            logLine('[download] sha1 与清单不符但大小/结构正确，按镜像版本接受: ' + path.basename(dest) + ' (' + st.size + 'B)');
+            return st.size;
+          }
+        } catch (_) {}
         try { await fsp.unlink(dest); } catch (_) {}
         throw new Error('SHA1 校验失败');
       } catch (e) {
@@ -1515,7 +1597,7 @@ async function downloadLib(a, dest, cancelKey) {
   if (!url) throw new Error('没有可用的下载地址: ' + ((a && a.name) || dest));
   let sha = a.sha1 || null;
   if (!sha) sha = await sidecarSha1(url);
-  if (sha) { await downloadTo(url, dest, sha, cancelKey); return; }
+  if (sha) { await downloadTo(url, dest, sha, cancelKey, a && a.size); return; }
   /* 连边车都拿不到：至少保证结构完整，坏了重下一次 */
   await downloadTo(url, dest, null, cancelKey);
   if (!(await zipLooksIntact(dest))) {
@@ -1641,8 +1723,20 @@ async function renameInstalledVersion(oldId, newName) {
 async function findInManifest(id) {
   const j = await getManifestInner();
   const v = j.versions.find(v => v.id === id);
-  if (!v) throw new Error('版本清单中不存在: ' + id);
-  return v;
+  if (v) return v;
+  /* 模糊匹配：用户/语音常说「装 1.2」「装个 1.4」，清单里只有 1.2.5 / 1.4.7。
+     以前精确比对直接报「清单中不存在」，听上去就像「不支持原版」。
+     清单本身按时间降序，取第一个前缀命中的就是该小版本里最新的。 */
+  const m = /^(\d+\.\d+(?:\.\d+)?)$/.exec(id);
+  if (m) {
+    const pref = m[1] + '.';
+    const hit = j.versions.find(x => /^[\d.]+$/.test(x.id) && x.id.startsWith(pref));
+    if (hit) {
+      logLine('[install] 版本号 ' + id + ' 模糊匹配到 ' + hit.id);
+      return hit;
+    }
+  }
+  throw new Error('版本清单中不存在: ' + id + '（比如 1.2 可以写 1.2.5，1.4 可以写 1.4.7）');
 }
 async function getManifestInner() {
   const order = config.source === 'official' ? ['official', 'bmclapi'] : ['bmclapi', 'official'];
@@ -2466,7 +2560,9 @@ function sweepTmpFiles(dir) {
   } catch (_) {}
   return n;
 }
-ipcMain.handle('install:start', (_e, payload) => {
+ipcMain.handle('install:start', (_e, payload) => handleInstallStart(payload));
+/* 同 launch:start：小C 的「下载并安装」也走这里，installing 集合是全局去重依据 */
+function handleInstallStart(payload) {
   netReset();   /* 新任务：速度/字节统计归零，界面剩余时间从头算 */
   const key = payload.id + '|' + payload.loader;
   if (installing.has(key)) return { started: false, reason: '该任务已在进行中' };
@@ -2477,6 +2573,8 @@ ipcMain.handle('install:start', (_e, payload) => {
     .then(versionId => {
       send('install:done', { ok: true, versionId, loader: payload.loader });
       toast('安装完成: ' + versionId);
+      /* 系统通知（1.4.16）：用户可能在别的窗口干别的事，装完要知道 */
+      notifySystem('安装完成', versionId + (payload.loader ? ' · ' + payload.loader : '') + ' 已经装好了');
       setStatus('就绪');
     })
     .catch(err => {
@@ -2497,7 +2595,7 @@ ipcMain.handle('install:start', (_e, payload) => {
     })
     .finally(() => { installing.delete(key); installCancelReq.delete(key); installAborters.delete(key); });
   return { started: true };
-});
+}
 ipcMain.handle('install:cancel', (_e, payload) => {
   const key = payload.id + '|' + payload.loader;
   if (!installing.has(key)) return { ok: false, error: '该任务不在进行中' };
@@ -5072,14 +5170,25 @@ let GAME_STOP_BY_USER = false;
    走完整条准备链路（版本链 / 账户 / Java / 内存 / classpath / natives / 启动参数），
    到 spawn 之前停下并打印分段耗时 —— 这样优化启动速度能有可复现的对照数字。 */
 let LAUNCH_DRYRUN = false;
-ipcMain.handle('launch:start', (_e, opts) => {
+ipcMain.handle('launch:start', (_e, opts) => handleLaunchStart(opts));
+/* 抽成具名函数（1.5.0）：小C 助手走的是同一条启动路径 —— 界面点「启动」和
+   小C 被批准后拉起游戏，必须共用同一把 LAUNCHING 锁，否则两个入口能同时开两份游戏。 */
+function handleLaunchStart(opts) {
   if (LAUNCHING) {
     logLine('[launch] 已拦截重复启动请求（主进程启动锁）');
     return { started: false, error: '已有游戏正在启动/运行中，请等待其退出后再启动' };
   }
   LAUNCHING = true;
+  /* 自动备份（1.4.16）：不阻塞启动 —— 存档可能是几百 MB，等它复制完再启动游戏就太慢了。
+     备份失败只在日志里留一行，绝不打断启动流程。 */
+  if (config.autoBackup) {
+    backupSavesNow('auto').catch(e => logLine('[backup] 自动备份失败: ' + ((e && e.message) || e)));
+  }
   runLaunch(opts)
-    .then(() => toast('游戏进程已启动（离线模式）'))
+    .then(() => {
+      toast('游戏进程已启动（离线模式）');
+      notifySystem('游戏已启动', (opts && opts.versionId ? opts.versionId + ' · ' : '') + '祝玩得开心');
+    })
     .catch(err => {
       LAUNCHING = false;
       restoreLauncherWindow();   /* 启动流程中途失败也要确保窗口没被藏起来 */
@@ -5087,7 +5196,7 @@ ipcMain.handle('launch:start', (_e, opts) => {
       send('launch:exit', { code: -1, error: err.message, integrity: (err && err.integrity) || null });
     });
   return { started: true };
-});
+}
 async function runLaunch(opts) {
   const gd = config.gameDir;
   const versionId = opts.versionId;
@@ -5545,7 +5654,8 @@ async function launchTimingProbe(arg) {
 /* 关闭正在运行的游戏（主页按钮变「关闭」后点它走这里）。
    一律收整棵进程树：游戏本体是 java.exe，但模组 / 参数可能再 fork 出子进程，
    只杀父进程会留下一堆孤儿 java 继续吃内存。 */
-ipcMain.handle('launch:stop', () => {
+ipcMain.handle('launch:stop', () => handleStopGame());
+function handleStopGame() {
   const c = GAME_PROC;
   if (!c || !c.pid) return { ok: false, error: '当前没有正在运行的游戏' };
   if (c.exitCode !== null && c.exitCode !== undefined) return { ok: false, error: '游戏进程已经结束了' };
@@ -5562,7 +5672,7 @@ ipcMain.handle('launch:stop', () => {
     return { ok: false, error: e.message };
   }
   return { ok: true, pid: c.pid };
-});
+}
 
 /* ---------------- 目录扫描 / 导入 ---------------- */
 function detectLoaderOf(json) {
@@ -9725,13 +9835,23 @@ function verFromFileName(name) {
 /* 解析更新源内容：HTML 下载页 或 JSON 接口（纯函数，便于单测） */
 function parseUpdatePage(body, pageUrl) {
   const raw = String(body || '');
-  const out = { version: '', notes: '', downloads: [], pageUrl };
+  const out = { version: '', notes: '', highlights: [], downloads: [], pageUrl };
   const t = raw.trim();
   let j = null;
   if (t.startsWith('{') || t.startsWith('[')) { try { j = JSON.parse(t); } catch (_) { j = null; } }
   if (j && !Array.isArray(j)) {
     out.version = String(j.version || j.latest || j.tag || '').trim();
     out.notes = stripTags(j.notes || j.changelog || j.intro || '').slice(0, 800);
+    /* 更新弹窗要列「这一版改了什么」：release.json 的 history 里同一版本那一条带 highlights。
+       取不到就只显示 notes，不编内容。 */
+    if (Array.isArray(j.history)) {
+      const hit = j.history.find(h => h && normVer(h.version) === normVer(out.version));
+      if (hit && Array.isArray(hit.highlights)) {
+        out.highlights = hit.highlights
+          .map(x => stripTags(String(x || '').trim()).slice(0, 240))
+          .filter(Boolean).slice(0, 8);
+      }
+    }
     const arr = Array.isArray(j.downloads) ? j.downloads : (Array.isArray(j.files) ? j.files : []);
     for (const d of arr) {
       if (!d) continue;
@@ -10032,6 +10152,414 @@ function updateParserSelfTest() {
  * 公告「属于当前版本」：改完就往 version 与 APP_VERSION 相同的那条里加条目 ——
  * 已经发出去的老版本条目不要再动（用户看到的公告就是它，改了等于改写历史）。 */
 const CHANGELOG = [
+  {
+    version: '1.6.0',
+    date: '2026-12-26',
+    tag: '液态玻璃',
+    notice: '这一版加了一套「液态玻璃」外观（设置 → 个性化 → 液态玻璃）。打开后，每个页面的卡片、按钮、输入框、弹层、侧边栏都会变成半透明玻璃：背后是几团实时流动的彩色光，玻璃用 backdrop-filter 实时把它们模糊出来，鼠标划过还有一层反光跟着走。侧边栏变成一条竖向玻璃胶囊，只保留 主页 / 下载 / 工具箱 / 设置 四个圆按钮，插件并入工具箱。关掉开关就完全恢复原来的样子。',
+    groups: [
+      {
+        icon: 'i-paint',
+        title: '液态玻璃',
+        items: [
+          '设置 → 个性化 新增「液态玻璃」开关：打开即生效，关闭恢复原样，独立于深色 / 浅色主题',
+          '背后是 5 团来回漂移的彩色光（绿 / 青 / 蓝 / 紫 / 橙），实时渲染，玻璃实时模糊',
+          '卡片、按钮、输入框、弹层、侧栏统一换成玻璃材质：1px 亮边 + 顶部内高光 + 底部内暗线 + 柔和落影',
+          '指针移动时反光跟着走（鼠标划过玻璃会亮一下）',
+          '侧边栏改为竖向玻璃胶囊：圆形按钮、选中项是带强调色的玻璃胶囊',
+          '打开液态玻璃时侧栏只保留 主页 / 下载 / 工具箱 / 设置 四项；插件并入工具箱底部（关掉后恢复 11 项与插件页）',
+          '侧栏在左 / 右时是竖向胶囊，在上 / 下时自动变横向胶囊'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.5.0',
+    date: '2026-12-13',
+    tag: '小C 来了 · 住在屏幕右下角',
+    notice: '这一版加了一个真的能动手的 AI 助手：小C。它是**独立程序**（自己的安装包 XiaoC-Setup，不住在启动器里），常驻在桌面右下角（跑马灯光环，也可以在设置里换成灵动岛），点一下就能聊，喊「小C小C」会弹出苹果式聆听界面。它通过启动器自己开的「本机桥」来配合 —— 会动启动器 —— 启动游戏、下载安装版本、切页面、查 DeepSeek Harness 插件市场 —— 但每一个会改动电脑的动作都必须你先在卡片上点「允许」，审批在主进程完成，模型怎么说都绕不过去。模型可以走 DeepSeek / GPT / Claude 的 API（Key 只存在本机），也可以下载到本地用 Ollama 跑；下载一律由你点，不会自己下。',
+    groups: [
+      {
+        icon: 'i-settings',
+        title: '小C · 界面',
+        items: [
+          '浮标常驻桌面右下角：跑马灯光环 / 灵动岛两种样式，可在「小C 设置 → 外观」切换',
+          '面板是苹果那套暗色玻璃：半透明、30px 大圆角，背后是你真实的桌面（实时取一张再虚化）；关掉实时渲染就变纯黑底，圆角保留',
+          '语音唤醒：说「小C小C」或「小C小C 帮我启动游戏」直接出来并把后半句当命令；也可以按住说话转文字',
+          '回复可以用系统中文语音念出来（默认开）'
+        ]
+      },
+      {
+        icon: 'i-download',
+        title: '小C · 模型',
+        items: [
+          'API：DeepSeek（deepseek-chat / reasoner）、OpenAI GPT、Anthropic Claude 三家原生协议，另有任意 OpenAI 兼容接口',
+          '本地：接 Ollama，一键下载 DeepSeek-R1 1.5B/7B/8B/14B/32B、DeepSeek-Coder-V2、Qwen3、Llama、Gemma，带真实进度条；模型可删、可切换',
+          '「用 API」还是「用本地模型」由你选，保存后立刻生效',
+          'Key 只存本机配置文件，界面回显打码；可一键测试连接（真的发一次请求）'
+        ]
+      },
+      {
+        icon: 'i-box',
+        title: '小C · 权限与互通',
+        items: [
+          '七个能力逐项开关：「询问」= 每次都要你点头，「允许」= 这一类直接做；默认除只读查询外全部要问',
+          '和启动器共用同一条启动 / 安装路径（同一把锁），不会因为两处入口同时开两份游戏',
+          'DeepSeek Harness 插件市场接入：真实查询 dshmarketplace.dev 的公开目录，返回插件名与 star 数',
+          '托盘菜单新增「叫小C 出来」；快捷键 Ctrl+Alt+Space 随时呼出'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.27',
+    date: '2026-12-12',
+    tag: '闪退能查了 · 修复能补上了',
+    notice: '这一版全在修「一打开就闪退、还查不出原因」这条链路。以前启动流程本身失败（比如 Java 25 没装上）只会弹一句提示，不跳诊断；游戏异常退出但内置规则没匹配到，也什么都不显示。现在这两种情况都会自动转到诊断页，把退出码和最近的游戏日志摆出来。另外「提示补两个文件、点修复永远补不回来」的根因找到了：这部分库文件的 sha1 和镜像上的实际文件对不上，严格按 sha1 校验会导致每次重试都失败 —— 现在大小与 jar 结构都对就按镜像版本接受。',
+    groups: [
+      {
+        icon: 'i-warn',
+        title: '修复',
+        items: [
+          '启动失败（Java 自动安装失败 / Java 路径失效 / 被杀软拦）：自动跳到诊断页并写明原因，不再只弹一句 toast',
+          '游戏异常退出但内置规则未识别：也跳诊断页，显示退出码并提示看游戏日志最后几十行',
+          '「补两个文件 100% 补不上」：sha1 与清单不符但文件大小一致、jar 结构完整时按镜像版本接受，不再无限重试失败',
+          '安装收尾的自检与诊断页「一键修复」共用同一套补齐逻辑，行为一致'
+        ]
+      },
+      {
+        icon: 'i-box',
+        title: '提示',
+        items: [
+          '26.x 版本（含 26.3）需要 Java 25：启动前会自动下载安装；如果安装失败，现在会直接告诉你，而不是启动后用旧 Java 闪退',
+          '基岩版界面未改动'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.26',
+    date: '2026-12-12',
+    tag: '普通模式全站统一',
+    notice: '上一版只改了主页，这一版把普通模式的其余页面也拉到同一套标准上：页面标题、卡片圆角、按钮和输入框高度统一；工具页从「方块图标居中」改成横排条目；插件卡等高、去掉每张卡重复的那句说明；账户页三个添加入口改成胶囊；下载页九个分类不再硬挤，可横向滚动。基岩版界面一行没动。',
+    groups: [
+      {
+        icon: 'i-settings',
+        title: '统一',
+        items: [
+          '页面头：标题 20px、副标题压灰，右侧操作右对齐',
+          '卡片圆角统一 14px；按钮与输入框统一 34px 高、9px 圆角',
+          '下载页 9 个分类 tab 支持横向滚动，选中态更清楚'
+        ]
+      },
+      {
+        icon: 'i-box',
+        title: '逐页',
+        items: [
+          '工具页：卡片改为「图标在左、名称与描述在右」的横排条目，三列网格',
+          '插件页：卡片等高对齐；移除每张内置插件卡底部重复的「随启动器一起发布」说明',
+          '账户页：「离线账户 / 微软正版登录 / 第三方外置登录」改成胶囊按钮，选中整块高亮'
+        ]
+      },
+      {
+        icon: 'i-warn',
+        title: '范围',
+        items: [
+          '基岩版（全景主菜单、基岩下载/诊断/设置）完全未改动',
+          '所有功能的 DOM id 均保留，只改样式与排版'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.25',
+    date: '2026-12-12',
+    tag: '主页重做 · 成就下线',
+    notice: '这一版动了普通模式的门面：主页不再是「巨大问候块 + 三列表单 + 一张空日志」，改成上面一条启动条、左边已安装版本（点一行就能启动、底下一条下载入口）、右边本次启动 / 存档 / 最近游玩。底色也重配过，背景与卡片只差一档，不再是「一块黑一块灰」。另外成就功能整体下线 —— 侧栏、页面、基岩版入口和进度提示都移除了。',
+    groups: [
+      {
+        icon: 'i-play',
+        title: '主页',
+        items: [
+          '顶部启动条：头像 + 玩家名 + 当前版本 + 版本选择 + 启动按钮，一屏内完成「选版本→启动」',
+          '左栏「已安装版本」：草方块图标、版本号、加载器、一键启动；超过 8 个自动提示去实例管理',
+          '左栏底部「下载更多版本」入口（清单仍只在下载页，主页不重复维护）',
+          '右栏：本次启动（存档 / 玩家名）、我的存档、最近游玩',
+          '启动日志默认折叠成一行，点标题栏展开；折叠时显示最后一条日志'
+        ]
+      },
+      {
+        icon: 'i-settings',
+        title: '外观',
+        items: [
+          '底色重配：背景 #14171c、卡片 #1e232b，只差一档，消除大面积「黑灰拼接」',
+          '主页问候区的两团绿色光晕去掉，只留极轻的线性渐变',
+          '侧栏、页面间距、卡片圆角统一到一套尺度'
+        ]
+      },
+      {
+        icon: 'i-box',
+        title: '移除',
+        items: [
+          '成就 / 进度功能整体下线：侧栏入口、成就页、基岩版左下角按钮、开场提示牌、关于页进度行全部移除',
+          '侧栏按钮从 12 个回到 11 个；旧配置里的 startPage=adv 会自动回到主页'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.24',
+    date: '2026-12-12',
+    tag: '渲染优化 · 滚动更稳',
+    notice: '这一版没加功能，只把渲染里几处白白的开销去掉了。基岩版的下载列表、Java 列表、诊断面板、游戏面板这几个滚动区以前都带一层高斯模糊 —— 列表每滚一帧，就要对整块内容重算一次模糊。它们的底色本来就近乎不透明，那层模糊几乎看不出来，去掉之后观感基本不变、滚动时的合成成本明显下降。另外基岩版列表项滚出视口后不再参与布局与绘制，普通界面的版本行也不再对「所有属性」做过渡。',
+    groups: [
+      {
+        icon: 'i-pulse',
+        title: '优化 · 合成与滚动',
+        items: [
+          '基岩版下载列表 / Java 列表 / 诊断面板 / 游戏面板 / 设置页签：去掉滚动容器上的 backdrop-filter（3px），滚动时不再每帧重算高斯模糊',
+          '基岩版列表项加 content-visibility:auto —— 滚出视口后跳过布局与绘制，长列表滚动更省',
+          '普通界面版本行的 transition 从「all」收窄到 border-color / background-color，避免无关属性被纳入过渡',
+          '版本列表的毛玻璃、弹窗模糊、皮肤徽标等小面积的视觉效果保持不变'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.23',
+    date: '2026-12-06',
+    tag: '成就页 · 13 条进度',
+    notice: '进度从 5 条扩到 13 条，并且有了自己的页面：普通界面左侧侧栏多一颗「成就」，基岩版左下角多一颗「成就 N / 13」，两处看的是同一份记录。点开是总进度条 + 一格一格的成就卡，没解锁的只给灰方块和「？？？」，跟游戏里一样不剧透；打开这一页本身也算一条。侧栏按钮多了、窗口又矮的时候，左侧侧栏现在能滚动了。照旧只存本机：不联网、不计分、没有排行。',
+    groups: [
+      {
+        icon: 'i-star',
+        title: '新增 · 成就页（两个界面各一个入口）',
+        items: [
+          '普通界面：左侧侧栏新增「成就」（星形图标，排在「诊断」与「导入」之间），页面是总进度条 + 自适应网格成就卡',
+          '基岩版：左下角实例角标上方新增「成就 N / 13」，点开是满屏石块面板，版式跟设置页同一套；不跳回深色普通页',
+          '未解锁的条目显示灰方块 + 一把小锁 +「？？？」，描述不提前泄露；解锁后整格提亮、右侧打勾',
+          '两处入口共用同一个 advs 字段，解锁与计数实时同步；老配置里没有这一页也能正常落位'
+        ]
+      },
+      {
+        icon: 'i-check',
+        title: '进度 · 从 5 条扩到 13 条',
+        items: [
+          '新增：天亮了（切到浅色模式）/ 收集癖（第一次打开成就页）/ 插件工匠（启用一个启动器插件）',
+          '新增：存档管家（打开存档页）/ 老中医（打开诊断页）/ 一起玩（建成或加入一次联机房间）',
+          '新增：自我进化（用启动器内更新把自己换成新版本）',
+          '新增：全部收齐（前面 12 条都亮之后自动解锁，不用自己点）',
+          '新条目都挂在真实动作上，不是按时间发的；同一条永远只弹一次'
+        ]
+      },
+      {
+        icon: 'i-rail-left',
+        title: '修复 · 侧栏按钮多到溢出',
+        items: [
+          '左侧侧栏高度可以被压缩了（原来内容一多会顶出窗口，最下面几颗按钮看不见也滚不到）',
+          '导航区滚动条从「完全隐藏」改成 4px 细条：滚轮照旧能滚，拖也得动；横向（上/下）侧栏不受影响',
+          '老用户的自定义顺序不会被打乱：新页面按内置顺序落位，不再一律甩到「设置」后面'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.22',
+    date: '2026-12-06',
+    tag: '进度 · 达成进度！',
+    notice: '加了一套「进度」：第一次打开、第一次切到基岩版、第一次打开设置、装好第一个版本、第一次把游戏跑起来 —— 都是一次性的小成就，解锁时右上角滑进一块游戏里那种小牌，配一声短铃。纯本地，不联网、没有积分也没有排行。这一版先放 5 条试试手感，看看弹出的样子和位置对不对。',
+    groups: [
+      {
+        icon: 'i-star',
+        title: '新增 · 进度（测试版）',
+        items: [
+          '解锁时右上角滑入「达成进度！」小牌：左边一个物品格放像素图标，上行小字、下行金色名字，停留约 4 秒',
+          '配两声上行短铃（WebAudio 合成，不占包体积；跟随「界面音效」开关与音量，关掉就完全静音）',
+          '5 条：初次见面（第一次打开）/ 换了个世界（切到基岩版）/ 想去哪就去哪（打开设置）/ 取件成功（装好第一个版本）/ 进入世界（第一次把游戏跑起来）',
+          '只存在本地配置里，单向解锁：同一条只弹一次，重复触发不再响；多条同时成立时排队一块块播，不叠屏',
+          '老用户升级上来只弹「初次见面」一次；能判断出以前做过的事（切过基岩版、装过版本）静默补进进度表，不会连弹一堆',
+          '基岩版设置 → 关于 里多一行「进度 N / 5」，列出已解锁的名字'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.21',
+    date: '2026-12-06',
+    tag: '更新包就地下载 · 不用再开浏览器',
+    notice: '发现新版本之后，可以直接在启动器里下载更新包了：带进度、能取消、断了能重试，下完核对 sha256，然后一键更新。便携版下完点「立即重启并更新」，程序自己关掉、用新版本覆盖、再自动打开；安装版下完点「运行安装程序」，走安装向导，游戏目录和设置都保留。基岩版也做了同一套：主菜单弹出的「有更新可用」里点「立即更新」就地下载，关掉弹窗下载继续跑，回头在「设置 → 更新」还能接上。',
+    groups: [
+      {
+        icon: 'i-download',
+        title: '恢复 · 启动器内下载新版本',
+        items: [
+          '检测到新版本后，结果里直接给「下载安装包」按钮，进度、已下 / 总大小、取消下载都在原地',
+          '便携版挑免安装包（下完能原地替换当前程序文件），安装版挑 setup（走安装向导）；清单没标类型就按文件名判断',
+          '下载完立刻算 sha256 并与更新清单比对，不匹配当场删包；替换前再校验一次，不对就拒绝覆盖',
+          '便携版：一键更新并重启 —— 关掉启动器、覆盖程序文件、自动打开新版本，XLC数据 原样保留',
+          '安装版：直接启动安装向导，程序目录在 Program Files 也能装',
+          '基岩版同一套：更新弹窗绿键就地下载、可后台、设置 → 更新 里接着看；失败可重试',
+          '官网下载页仍保留为次选项，自动下载不可用时随时可手动下'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.20',
+    date: '2026-12-06',
+    tag: '基岩版标语 · 好点子先在 CE 版试',
+    notice: '基岩版主菜单那行黄字多了一句：「好点子先在 CE 版试，反响好了才进正式版！」—— CE 版就是试验田，好玩的东西先在这儿上，反响好才推到正式版。顺手把长标语的换行位置修了：以前宽度不够会把词从中间劈开，现在在逗号后面断。',
+    groups: [
+      {
+        icon: 'i-star',
+        title: '基岩版 · 新增一条标语',
+        items: [
+          '基岩版主菜单随机标语新增：「好点子先在 CE 版试，反响好了才进正式版！」',
+          '长标语在逗号处换行，不再把词拆两半（之前会把「反响」切成「反 / 响」）',
+          '长标语按窗口宽度自适应：13 字以上的句子自动收一档字号、放宽宽度上限，700px 宽的小窗口里也保持两行',
+          '标语表其余条目、点一下换一句、节日彩蛋与定点彩蛋全部保持原样'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.19',
+    date: '2026-12-05',
+    tag: '首次启动 · 一句「感谢你的下载」',
+    notice: '新装的机器第一次打开时，启动器会先跟你打个招呼 —— 一句「感谢你的下载，上帝」，然后再说别的。这条提示只出现在真正的新安装上：从旧版升级上来的、以前装过的都不会看到，也不会每次启动都烦你一遍。',
+    groups: [
+      {
+        icon: 'i-star',
+        title: '新增 · 首次启动的欢迎提示',
+        items: [
+          '配置文件原本不存在（真正的新安装）时，第一次启动弹一次「感谢你的下载，上帝」',
+          '点「开始」后写成 firstLaunchThanks=done，之后再也不弹；旧版升级上来默认就是已提示状态',
+          '新装用户跳过「本版更新公告」，感谢完直接进入创建账户引导 —— 第一次打开不堆三四个弹窗'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.18',
+    date: '2026-11-29',
+    tag: '启动提速 · 首屏更快，安装版不再每次解包',
+    notice: '这一版只做一件事：让启动器打开得更快。深色 / 浅色模式下不再加载基岩版那 200KB 界面脚本，自定义背景图不再挡着首屏，扫描目录、检测 Java、拉版本清单这些重活全部挪到首帧之后；浏览器缓存目录也固定下来了，更新完第一次打开不会再有「冷启动」。另外新增了安装版 —— 便携版每次启动都要把整包解压一遍，这是它慢的根本原因。',
+    groups: [
+      {
+        icon: 'i-zap',
+        title: '启动提速',
+        items: [
+          '基岩版界面脚本（bedrock.js，200KB）改成按需加载：深色 / 浅色模式启动时完全不为它付解析成本，切到基岩版时再拉',
+          '自定义背景图不再挡在首屏前面：先用已知状态把界面画出来，图读完后补上',
+          '扫描游戏目录 / 检测 Java / 拉版本清单 / 渲染插件挪到首帧之后执行，不再和第一次绘制抢主线程',
+          '启动图标（闪屏）从「必经」改成「兜底」：主窗口 900ms 内自己出来了就不弹',
+          '关掉界面拼写检查；Chromium 的缓存目录固定到 XLC数据/browser，代码缓存跨版本复用（以前 productName 带版本号，每更新一版就换一个新 profile，等于每次更新后都冷启动）'
+        ]
+      },
+      {
+        icon: 'i-download',
+        title: '新增 · 安装版',
+        items: [
+          '新增 XLC-CE-Launcher-1.4.18-setup.exe：装一次，之后每次启动直接运行，不再解包',
+          '便携版（portable）每次启动都要把约 250MB 运行时解压到临时目录 —— 这是它启动慢的根本原因，功能上与安装版完全一致',
+          '绿色版（zip）解压一次、之后直接运行 exe，启动速度与安装版相当'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.17',
+    date: '2026-11-29',
+    tag: '更新提示 · 照游戏里那张对话框做的',
+    notice: '基岩模式下检测到新版本时，不再只丢一条 toast 了 —— 直接弹出游戏里那种对话框：顶部一条标题栏（右上角一个叉）、中间一张带边框的图、下面是这一版改了什么、底部「取消 / 立即更新」两颗按钮。图换成了启动器自己的图标；**这个弹窗只在基岩模式下出现**，普通模式仍然是原来那条提示。',
+    groups: [
+      {
+        icon: 'i-refresh',
+        title: '新增 · 「有更新可用」对话框（仅基岩模式）',
+        items: [
+          '面板照游戏里的对话框做：深灰底 + 顶部标题栏 + 右上角叉，中间一块带边框的图（换成启动器图标），下面是更新内容，底部两颗等宽按钮',
+          '绿键「立即更新」：收起对话框并打开官网下载页；取消 / 叉 / Esc 只关掉对话框',
+          '正文会列出这一版的更新要点 —— 从官网 release.json 的 history 里取当前版本的 highlights，取不到就只显示一句话说明',
+          '从「设置 → 更新」里手动点检查、发现新版时也会弹；关掉后回到设置，不会把人甩回主菜单'
+        ]
+      },
+      {
+        icon: 'i-palette',
+        title: '细节',
+        items: [
+          '普通模式下不再重复：更新提示只保留原来的 toast，不会两边各弹一次',
+          '正在装游戏 / 联机 / 改名字时不打断，等弹层关掉再提示',
+          '同一版本一次运行只弹一次，不会反复出现'
+        ]
+      }
+    ]
+  },
+  {
+    version: '1.4.16',
+    date: '2026-11-28',
+    tag: '设置页补齐 · 15 个独立页面 · 点任何按钮都留在基岩版',
+    notice: '这一版只干一件事：把基岩版的设置页从「六页、每页两三个开关」补齐成一套真正的启动器设置 —— **15 个独立页面**，每个功能各占一页。同时钉死一条规则：**在设置里点任何按钮都不会再被踢回普通界面**，唯一的出口是主菜单左上角那个「普通模式」开关。顺带把以前只能在普通界面里找、或者干脆没有的能力全搬了进来：Java 选择、下载源测速、网络代理、线程与限速、窗口行为、关闭到托盘、存档自动备份、界面密度与缩放、日志保留、诊断包导出。',
+    groups: [
+      {
+        icon: 'i-settings',
+        title: '改动 · 设置拆成 15 个独立页面',
+        items: [
+          '左侧导航从 6 项扩到 **15 项**，每项就是一页：通用 / 启动与窗口 / 游戏与内存 / Java 与参数 / 下载源 / 下载行为 / 网络代理 / 界面 / 主菜单布局 / 音效 / 存档与备份 / 数据与缓存 / 诊断 / 更新 / 关于 —— 不再把七八个开关挤在同一页里往下滚',
+          '「启动后进入」从「界面」页挪到「通用」页，跟玩家名放一起（这两个都是「你希望启动器怎么迎接你」）',
+          '「检查更新」从「关于」里拆出来单独成页 —— 加了检查频率、跳过快照版这些选项，再挤在关于页就太长了',
+          '「关于」只留版本号、运行方式（便携版 / 安装版）、开源许可、项目主页'
+        ]
+      },
+      {
+        icon: 'i-cpu',
+        title: '新增 · Java 与启动参数',
+        items: [
+          '**选择 Java** 是设置里的二级页：列出这台机器上所有检测到的 Java（版本号 + 完整路径），点一行就用它，随时能改回「自动挑选」（按实例需要的版本走）',
+          '**JVM 参数 / 游戏参数 / 启动前命令** 都能在基岩版里改，不用再摸普通界面；命令里的 `${gameDir}`、`${version}` 占位照旧',
+          '一键装 **Java 8 / 17 / 21** 官方运行时，已经装过就直接复用'
+        ]
+      },
+      {
+        icon: 'i-globe',
+        title: '新增 · 下载与网络',
+        items: [
+          '**下载源**：BMCLAPI 镜像 / Mojang 官方 / 自定义镜像，带「测速」与「自动选最快」—— 结果就地显示两边延迟',
+          '**下载行为**：最大线程数 1–64、速度限制（KB/s，0 = 不限速）、下载完成时弹系统通知',
+          '**网络代理**：跟随系统 / 直连 / 手动（如 `http://127.0.0.1:7890`，只填 host:port 会自动补 `http://`），带连通性测试，改完立即生效不用重启'
+        ]
+      },
+      {
+        icon: 'i-image',
+        title: '新增 · 窗口、界面与提醒',
+        items: [
+          '**点「关闭」时的行为**：直接退出启动器 / 收进托盘继续在后台跑（托盘图标右键可以真正退出，关一次会提示一次）',
+          '**游戏窗口**：自定义标题、宽 × 高、启动即最大化、进程优先级（普通 / 较高 / 高 / 较低）、优先使用独显',
+          '**界面密度**：紧凑 / 标准 / 宽松 —— 紧凑一屏多塞几行，宽松更好点',
+          '**界面缩放**：90% / 100% / 110% / 125%，小屏幕或高分屏用，只缩启动器自己的界面'
+        ]
+      },
+      {
+        icon: 'i-folder',
+        title: '新增 · 存档备份与数据维护',
+        items: [
+          '**自动备份**：每次启动游戏前把存档复制一份（主进程后台跑，不拖慢启动），保留 3 / 5 / 10 / 20 份，超了自动删最旧的',
+          '**立即备份** + **打开备份目录**：备份按时间戳分目录放，出问题时直接翻进去拿，不用解压任何东西',
+          '**数据与缓存**：数据目录 / 游戏目录一键打开；清理缓存（只删图标缓存与下载缓存，不碰存档、模组、账户、皮肤）',
+          '**设置的导入导出**（只含偏好，不含账户令牌与好友）+ **导出诊断包**（日志 + 脱敏配置 + 系统信息打成一个 zip）',
+          '**日志**：保留天数（不清理 / 7 / 14 / 30 天，启动时自动清）、打开日志目录、清空日志'
+        ]
+      },
+      {
+        icon: 'i-lock',
+        title: '修正 · 设置里不会再掉回普通界面',
+        items: [
+          '设置页扫了一遍：**没有任何按钮**会 `gotoPage` 到普通页面（测试里直接断言设置页内 `[data-go]` 数量为 0）',
+          '「界面」页不再写「要换回深色 / 浅色，去启动器设置 → 实验性功能」那段引导 —— 按用户要求，唯一出口是主菜单左上角那个开关',
+          '「选 Java」「看许可」这类需要另开一块地方做的事，做成**设置内的二级页**：返回箭头与 Esc 都先回设置列表，再按一次才关掉设置'
+        ]
+      }
+    ]
+  },
   {
     version: '1.4.15',
     date: '2026-11-20',
@@ -11626,6 +12154,7 @@ async function doUpdateCheck(persist) {
     downloads: parsed.downloads,
     history: buildUpdateHistory(parsed.downloads, APP_VERSION),
     notes: parsed.notes,
+    highlights: parsed.highlights || [],
     pageUrl: raw,
     checkedAt: Date.now(),
     ignored: !!config.ignoredVersion && normVer(config.ignoredVersion) === normVer(parsed.version)
@@ -11799,35 +12328,65 @@ ipcMain.handle('update:self-replace', async (_e, p) => {
     logLine('[update] ⚠ 更新清单未提供 sha256，仅校验了 PE 头与体积（sha256=' + actual + '）');
   }
   const bat = path.join(os.tmpdir(), 'xlc-update-' + Date.now() + '.bat');
+  /* 日志落到 XLC数据/logs，覆盖失败时用户可以直接把这个文件发过来 */
+  let swapLog = '';
+  try {
+    swapLog = path.join(DATA_DIR, 'logs', 'update-swap.log');
+    /* 有的机器上 logs 目录是随第一次写日志才建的；这里先建好，
+       否则批处理里的 >>"%XLC_UPD_LOG%" 会静默失败，失败原因就永远查不到 */
+    fs.mkdirSync(path.dirname(swapLog), { recursive: true });
+  } catch (_) { swapLog = ''; }
   /* 脚本文本固定，路径全部通过环境变量传入：cmd 只展开一次 %XLC_UPD_SRC%，
-     不会再对展开结果里的 % 做二次展开，等于从根上断掉「文件名插值 → 目标错乱」 */
+     不会再对展开结果里的 % 做二次展开，等于从根上断掉「文件名插值 → 目标错乱」。
+     ⚠ 覆盖必须带重试：进程刚退出时 exe 还被系统短暂占用（句柄释放 / 杀软扫描），
+     单次 copy 很容易 errorlevel 1 —— 那样用户只看到一个闪过的窗口，还以为更新坏了。 */
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
+    'setlocal enabledelayedexpansion',
     'title XLC 启动器更新',
+    'set /a TRY=0',
     ':wait',
     'tasklist /fi "PID eq ' + process.pid + '" 2>nul | find "' + process.pid + '" >nul',
     'if not errorlevel 1 (',
     '  ping -n 2 127.0.0.1 >nul',
     '  goto wait',
     ')',
-    'copy /y "%XLC_UPD_SRC%" "%XLC_UPD_DST%" >nul',
+    'rem 进程已退出，再多等 1 秒让系统放开 exe 句柄',
+    'ping -n 2 127.0.0.1 >nul',
+    ':copy',
+    'set /a TRY+=1',
+    'copy /y "%XLC_UPD_SRC%" "%XLC_UPD_DST%" >nul 2>&1',
     'if errorlevel 1 (',
+    '  if !TRY! LSS 15 (',
+    '    ping -n 3 127.0.0.1 >nul',
+    '    goto copy',
+    '  )',
+    '  echo.>>"%XLC_UPD_LOG%" 2>nul',
+    '  echo [%date% %time%] 覆盖失败（重试 !TRY! 次） src=%XLC_UPD_SRC% dst=%XLC_UPD_DST%>>"%XLC_UPD_LOG%" 2>nul',
     '  echo.',
-    '  echo 覆盖失败，请手动把新版本复制到：',
+    '  echo 覆盖失败：新版本文件可能还被系统占用。',
+    '  echo 请手动把下面这个文件复制过去替换：',
+    '  echo   "%XLC_UPD_SRC%"',
+    '  echo 目标：',
     '  echo   "%XLC_UPD_DST%"',
     '  pause',
     '  exit /b 1',
     ')',
+    'echo [%date% %time%] 覆盖成功（第 !TRY! 次） dst=%XLC_UPD_DST%>>"%XLC_UPD_LOG%" 2>nul',
     'del "%XLC_UPD_SRC%" >nul 2>nul',
     'start "" "%XLC_UPD_DST%"',
     'del "%~f0"'
   ];
   try {
     fs.writeFileSync(bat, lines.join('\r\n'), 'utf8');
+    const childEnv = Object.assign({}, process.env, { XLC_UPD_SRC: f, XLC_UPD_DST: target, XLC_UPD_LOG: swapLog });
+    /* 自测时悄悄摘掉冒烟变量：否则覆盖完 start 起来的新版本会接着跑同一份 QA 脚本，
+       又下载又替换，变成死循环（真实用户环境里没有这些变量，不影响） */
+    if (SMOKE_EARLY) for (const k of Object.keys(childEnv)) if (/^LMC_SMOKE_/i.test(k)) delete childEnv[k];
     spawn('cmd.exe', ['/c', 'start', '', '/min', bat], {
       detached: true, stdio: 'ignore',
-      env: Object.assign({}, process.env, { XLC_UPD_SRC: f, XLC_UPD_DST: target })
+      env: childEnv
     }).unref();
     logLine('[update] 已安排自动更新：退出后覆盖 ' + target);
     return { ok: true, target, bat, sha256: actual };
@@ -11964,6 +12523,147 @@ ipcMain.handle('licenses:get', async () => {
   };
 });
 
+/* ---------------- 存档备份（1.4.16） ----------------
+ * 「自动备份」在每次启动游戏前异步跑一次；界面上也能手动「立即备份」。
+ * 不打包 zip：直接按目录复制到 DATA_DIR/backups/<时间戳>[-auto]/，出问题时用户自己就能翻进去拿。
+ * 目录名 = 时间戳，按名字倒序就是「最新在前」，保留份数直接数目录。 */
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+function safeFilePart(s) {
+  return String(s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || 'save';
+}
+async function backupSavesNow(tag) {
+  const list = await scanSaveDirs();
+  if (!list.length) return { ok: true, count: 0, total: 0, dir: '' };
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const root = path.join(BACKUP_DIR, stamp + (tag ? '-' + tag : ''));
+  let count = 0;
+  for (const s of list) {
+    const dst = path.join(root, safeFilePart((s.instance ? s.instance + '__' : '') + s.name));
+    try {
+      await fsp.cp(s.path, dst, { recursive: true });
+      count++;
+    } catch (e) { logLine('[backup] 跳过 ' + s.name + ' · ' + ((e && e.message) || e)); }
+  }
+  await pruneBackups();
+  logLine('[backup] 已备份 ' + count + '/' + list.length + ' 个存档 → ' + root);
+  return { ok: true, count, total: list.length, dir: root };
+}
+async function pruneBackups() {
+  const keep = Math.max(1, Math.min(50, Number(config.backupKeep) || 5));
+  try {
+    const dirs = (await fsp.readdir(BACKUP_DIR, { withFileTypes: true }))
+      .filter(d => d.isDirectory()).map(d => d.name).sort();
+    while (dirs.length > keep) {
+      const old = dirs.shift();
+      try { await fsp.rm(path.join(BACKUP_DIR, old), { recursive: true, force: true }); } catch (_) {}
+      logLine('[backup] 清理旧备份 ' + old);
+    }
+  } catch (_) {}
+}
+ipcMain.handle('saves:backup', async () => {
+  try { return await backupSavesNow('manual'); } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('saves:backup-info', async () => {
+  const keep = Math.max(1, Math.min(50, Number(config.backupKeep) || 5));
+  try {
+    const dirs = (await fsp.readdir(BACKUP_DIR, { withFileTypes: true }))
+      .filter(d => d.isDirectory()).map(d => d.name).sort().reverse();
+    let bytes = 0;
+    for (const d of dirs.slice(0, 50)) bytes += await dirSize(path.join(BACKUP_DIR, d), 0);
+    return { ok: true, dir: BACKUP_DIR, count: dirs.length, latest: dirs[0] || '', bytes, keep };
+  } catch (_) { return { ok: true, dir: BACKUP_DIR, count: 0, latest: '', bytes: 0, keep }; }
+});
+ipcMain.handle('saves:backup-open', async () => {
+  try { await fsp.mkdir(BACKUP_DIR, { recursive: true }); await shell.openPath(BACKUP_DIR); return { ok: true }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+/* ---------------- 导出诊断包（1.4.16） ----------------
+ * 打包复用已有的 zipio.buildZip（deflate），不另写一套。
+ * 内容里**不含**账户令牌 / 好友码 / AI key（配置先过一遍脱敏）。 */
+function configRedacted() {
+  const c = Object.assign({}, config);
+  delete c.accounts; delete c.friends; delete c.friendCode;
+  delete c.msClientId; delete c.activeAccount;
+  if (c.aiApi) c.aiApi = Object.assign({}, c.aiApi, { key: c.aiApi.key ? '***' : '' });
+  c.appVersion = APP_VERSION;
+  c.dataDir = DATA_DIR;
+  return c;
+}
+ipcMain.handle('diag:bundle', async () => {
+  try {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const r = await dialog.showSaveDialog({
+      title: '导出诊断包',
+      defaultPath: path.join(app.getPath('desktop'), 'XLC-诊断包-' + stamp + '.zip'),
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+    });
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    const entries = [];
+    const addFile = (name, p) => {
+      try { if (fs.existsSync(p)) entries.push({ name, data: fs.readFileSync(p) }); } catch (_) {}
+    };
+    addFile('logs/latest.log', path.join(LOG_DIR, 'latest.log'));
+    /* 配置（脱敏）+ 系统信息 */
+    entries.push({ name: 'config.json', data: Buffer.from(JSON.stringify(configRedacted(), null, 2), 'utf8') });
+    let javas = [];
+    try { javas = await detectJavaInner(); } catch (_) {}
+    const sys = [
+      'XLC CE Launcher ' + APP_VERSION,
+      '时间: ' + new Date().toISOString(),
+      '平台: ' + process.platform + ' ' + process.arch,
+      'Electron: ' + process.versions.electron + ' · Node: ' + process.versions.node,
+      '便携版: ' + (process.env.PORTABLE_EXECUTABLE_FILE ? '是' : '否'),
+      '数据目录: ' + DATA_DIR,
+      '游戏目录: ' + config.gameDir,
+      '内存: ' + Math.round(os.totalmem() / 1073741824) + ' GB 总 / ' + Math.round(os.freemem() / 1073741824) + ' GB 空闲',
+      '代理: ' + (config.proxyMode || 'system') + (config.proxyUrl ? ' · ' + config.proxyUrl : ''),
+      'Java: ' + (javas.length ? javas.map(j => (j.major || '?') + ' @ ' + j.path).join(' | ') : '（未检测到）')
+    ].join('\r\n');
+    entries.push({ name: 'system.txt', data: Buffer.from(sys, 'utf8') });
+    /* 最近 3 份启动器崩溃记录 */
+    try {
+      const crashes = fs.readdirSync(DIAG_DIR).filter(f => /^launcher-\d+\.log$/.test(f))
+        .map(f => ({ f, t: fs.statSync(path.join(DIAG_DIR, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t).slice(0, 3);
+      for (const c of crashes) addFile('crashes/' + c.f, path.join(DIAG_DIR, c.f));
+    } catch (_) {}
+    await fsp.writeFile(r.filePath, buildZip(entries));
+    logLine('[diag] 诊断包已导出: ' + r.filePath + '（' + entries.length + ' 个文件）');
+    return { ok: true, path: r.filePath, files: entries.length };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+/* ---------------- 目录 / 代理 / 日志的小工具（1.4.16 设置页用） ---------------- */
+ipcMain.handle('data:open-dir', async () => {
+  try { await shell.openPath(DATA_DIR); return { ok: true, path: DATA_DIR }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('log:open-dir', async () => {
+  try { await fsp.mkdir(LOG_DIR, { recursive: true }); await shell.openPath(LOG_DIR); return { ok: true, path: LOG_DIR }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('log:clear', async () => {
+  let n = 0;
+  try {
+    for (const f of await fsp.readdir(LOG_DIR)) {
+      if (!/\.log$/i.test(f)) continue;
+      try { await fsp.unlink(path.join(LOG_DIR, f)); n++; } catch (_) {}
+    }
+  } catch (_) {}
+  logLine('[logs] 手动清空：已删 ' + n + ' 个日志文件');
+  return { ok: true, count: n };
+});
+/* 代理连通性：让 Electron 自己解析一遍目标地址，返回它实际会走的代理链 */
+ipcMain.handle('proxy:test', async () => {
+  try {
+    const via = await session.defaultSession.resolveProxy('https://launchermeta.mojang.com/mc/game/version_manifest_v2.json');
+    const mode = config.proxyMode || 'system';
+    const ok = mode === 'direct' ? true : !!via;
+    return { ok, via: via || 'DIRECT', mode };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
 /* ---------------- 诊断 IPC ---------------- */
 const DIAG_REPAIRING = new Set();   /* 正在修复的实例（同一个实例不并发修，避免抢同一个文件句柄） */
 ipcMain.handle('diag:launcher', () => {
@@ -12038,11 +12738,19 @@ const CONFIG_SAVE_WHITELIST = new Set([
   /* 侧边栏按钮顺序 / 显隐 / 启动页（设置 → 个性化）：纯界面偏好，允许渲染层直接保存 */
   'railOrder', 'railHidden', 'startPage',
   'autoCheckUpdate', 'skipPreviewUpdate', 'seenVersion', 'gamepad',
+  /* 1.4.19 · 首次启动的欢迎提示：渲染层点掉后改成 done（只朝一个方向，弹过就不再弹） */
+  'firstLaunchThanks',
+  /* 1.4.22 · 进度系统：已解锁的 id 列表 */
+  'advs',
   /* 照 PCL 补齐的设置项（在「设置 → 启动 / 下载」里改）：
      全局启动选项 + 游戏参数 + 启动前命令 + 限速 + 启动器可见性 + 显卡偏好 */
   'gameArgs', 'preLaunchCmd', 'winTitle', 'winSize', 'forceIsolate',
   'procPriority', 'launcherVisibility', 'gpuPref', 'speedLimit',
-  'translatorBing'
+  'translatorBing',
+  /* 1.4.16 · 设置页扩充：关闭行为 / 通知 / 界面密度与缩放 / 存档备份 / 代理 / 日志 / 更新频率 */
+  'closeAction', 'notifyDone', 'uiDensity', 'uiScale',
+  'autoBackup', 'backupKeep', 'proxyMode', 'proxyUrl',
+  'logKeepDays', 'updateEvery'
 ]);
 /* 白名单声明后再取快照（CONFIG_IO_KEYS 曾放在声明前，TDZ 崩掉整个主进程） */
 const CONFIG_IO_KEYS = [...CONFIG_SAVE_WHITELIST];
@@ -12056,6 +12764,8 @@ ipcMain.handle('config:save', (_e, patch) => {
   }
   config = Object.assign({}, config, filtered);
   saveConfigNow();
+  /* 代理改动立即生效（其余设置由各自的读取点自己感知） */
+  if ('proxyMode' in filtered || 'proxyUrl' in filtered) applyProxy();
   return configPublic();
 });
 
@@ -14545,6 +15255,119 @@ function neoforgeInstallCandidates(list, mcVer, artifact) {
   return stable.length ? stable : hit;
 }
 ipcMain.on('win:minimize', () => { if (win) win.minimize(); });
+/* 渲染层启动打点（1.4.18）：head 脚本 / DOMContentLoaded / load / 首帧 / 遮罩撤掉 */
+ipcMain.on('boot:marks', (_e, arr) => {
+  try {
+    for (const it of (Array.isArray(arr) ? arr : [])) bootMark('page:' + it[0], 'page ' + it[1] + 'ms');
+  } catch (_) {}
+});
+/* 界面缩放（1.4.16 设置 → 界面）：用 Chromium 自己的页面缩放，而不是 CSS zoom。
+   CSS zoom 会把 100vh 的满屏层一起放大，底部直接溢出视口（实测 125% 时 672→840px，被裁掉）；
+   setZoomFactor 改的是 CSS 像素密度，vh 跟着变，布局仍然严丝合缝。 */
+ipcMain.handle('win:zoom', (_e, f) => {
+  const v = Math.max(0.8, Math.min(1.5, Number(f) || 1));
+  try { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(v); } catch (_) {}
+  return { ok: true, factor: v };
+});
+/* ---------------- 托盘 / 关闭行为 / 系统通知 / 代理 / 日志（1.4.16） ----------------
+ * 设置页里新增的四组开关都落在这里：
+ *   closeAction  → 点「关闭」是退出还是收进托盘（tray 模式必须有托盘图标 + 菜单才找得回来）
+ *   notifyDone   → 下载 / 安装完成时是否弹一条 Windows 通知
+ *   proxyMode    → 跟随系统 / 直连 / 手动代理（走 session.setProxy，对所有 HTTP 生效）
+ *   logKeepDays  → 启动时清掉过期日志（latest.log 永远保留）
+ * 每一项都做成「读不到就按默认值走」，绝不因为设置项缺失让启动器起不来。 */
+let TRAY = null;
+let QUITTING = false;
+let TRAY_HINTED = false;
+function appIconPath() {
+  const p = path.join(ROOT, 'assets', 'icon.ico');
+  return fs.existsSync(p) ? p : null;
+}
+function showLauncherWindow() {
+  if (LAUNCHER_HIDDEN_FOR_GAME) { restoreLauncherWindow(); return; }
+  if (!win || win.isDestroyed()) { createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+function ensureTray() {
+  if (TRAY && !TRAY.isDestroyed()) return TRAY;
+  const ic = appIconPath();
+  if (!ic) { logLine('[tray] 找不到图标，托盘模式降级为直接退出'); return null; }
+  try {
+    TRAY = new Tray(ic);
+    TRAY.setToolTip('XLC CE Launcher ' + APP_VERSION);
+    TRAY.setContextMenu(Menu.buildFromTemplate([
+      { label: '打开启动器', click: () => showLauncherWindow() },
+      { type: 'separator' },
+      { label: '退出启动器', click: () => { QUITTING = true; app.quit(); } }
+    ]));
+    TRAY.on('click', () => showLauncherWindow());
+    TRAY.on('double-click', () => showLauncherWindow());
+    logLine('[tray] 托盘图标已创建');
+  } catch (e) {
+    logLine('[tray] 创建失败: ' + ((e && e.message) || e));
+    TRAY = null;
+  }
+  return TRAY;
+}
+function destroyTray() {
+  try { if (TRAY && !TRAY.isDestroyed()) TRAY.destroy(); } catch (_) {}
+  TRAY = null;
+}
+/* 系统通知：Windows 上必须先有 AppUserModelID，否则通知根本不出现（也不报错） */
+function notifySystem(title, body) {
+  if (config.notifyDone === false) return;
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({
+      title: String(title || 'XLC CE Launcher'),
+      body: String(body || ''),
+      icon: appIconPath() || undefined,
+      silent: false
+    });
+    n.on('click', () => showLauncherWindow());
+    n.show();
+  } catch (e) { logLine('[notify] ' + ((e && e.message) || e)); }
+}
+/* 代理：切换后立即对所有请求生效（已有连接不断，新连接走新规则） */
+function applyProxy() {
+  try {
+    const ses = session.defaultSession;
+    if (!ses) return;
+    const mode = config.proxyMode || 'system';
+    if (mode === 'direct') ses.setProxy({ mode: 'direct' });
+    else if (mode === 'custom' && config.proxyUrl) {
+      /* 用户可能只填 127.0.0.1:7890 —— 补上协议头，Electron 认不出裸 host:port */
+      let rules = String(config.proxyUrl).trim();
+      if (rules && !/^[a-z]+:\/\//i.test(rules)) rules = 'http://' + rules;
+      ses.setProxy({ proxyRules: rules, proxyBypassRules: '<local>' });
+    } else ses.setProxy({ mode: 'system' });
+    logLine('[proxy] 已应用：' + mode + (config.proxyUrl && mode === 'custom' ? ' · ' + config.proxyUrl : ''));
+  } catch (e) { logLine('[proxy] 应用失败: ' + ((e && e.message) || e)); }
+}
+/* 过期日志清理：只删 LOG_DIR 下超过 N 天的文件，latest.log 不动 */
+async function pruneLogs() {
+  const days = Number(config.logKeepDays);
+  if (!(days > 0)) return 0;
+  const cut = Date.now() - days * 86400000;
+  let n = 0;
+  try {
+    for (const f of await fsp.readdir(LOG_DIR)) {
+      if (/^latest\.log$/i.test(f)) continue;
+      const p = path.join(LOG_DIR, f);
+      try {
+        const st = await fsp.stat(p);
+        if (st.isFile() && st.mtimeMs < cut) { await fsp.unlink(p); n++; }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  if (n) logLine('[logs] 已清理 ' + n + ' 个超过 ' + days + ' 天的日志');
+  return n;
+}
+app.on('before-quit', () => { QUITTING = true; });
+app.on('will-quit', () => { destroyTray(); try { if (XIAOC_BRIDGE) XIAOC_BRIDGE.stop(); } catch (_) {} });
+
 ipcMain.on('win:close', () => { if (win) win.close(); });
 function toggleMaximize() {
   if (!win || win.isDestroyed()) return;
@@ -14634,8 +15457,49 @@ function closeSplash() {
 }
 
 /* ---------------- 窗口 ---------------- */
+/* ---------------- 小C（独立 AI 助手）↔ 启动器 本机桥（1.5.0） ----------------
+ * 小C 现在是**独立程序**（自己的安装包 / 托盘 / 设置），不住在启动器里。
+ * 启动器只做一件事：起来后开一个 127.0.0.1 + 随机令牌的小服务，让小C 能请求
+ * 「启动游戏 / 下载安装 / 结束游戏 / 切页面 / 查状态」。实现在 xiaoc-bridge.js。
+ * 接口里没有任何读写文件或改设置的能力；小C 那边每次调用也都要用户点「允许」。 */
+let XIAOC_BRIDGE = null;
+function initXiaocBridge() {
+  if (XIAOC_BRIDGE) return XIAOC_BRIDGE;
+  if (HEADLESS) return null;
+  try {
+    XIAOC_BRIDGE = require('./xiaoc-bridge.js');
+    XIAOC_BRIDGE.init({
+      APP_VERSION: APP_VERSION,
+      getConfig: () => config,
+      logLine: logLine,
+      send: send,
+      showLauncherWindow: showLauncherWindow,
+      isLaunching: () => !!LAUNCHING,
+      launchGame: (v) => handleLaunchStart({ versionId: v }),
+      installGame: (p) => handleInstallStart(p),
+      stopGame: () => handleStopGame(),
+      findInManifest: (id) => findInManifest(id)
+    });
+    logLine('[小C桥] 桥接服务已启动');
+  } catch (e) {
+    XIAOC_BRIDGE = null;
+    logLine('[小C桥] 启动失败: ' + ((e && e.stack) || e));
+  }
+  return XIAOC_BRIDGE;
+}
 function createWindow() {
-  createSplash(); /* 先亮图标，主窗口就绪后再切换（PCL 式） */
+  bootMark('create-window');
+  /* 启动图标（闪屏）从「必经」改成「兜底」：正常机器 300ms 内主窗口就自己显示出来了，
+     先建一个 splash 等于白多开一个窗口、白等一轮合成（实测 ~100ms）。
+     只有主窗口迟迟没出来（900ms）才把它亮出来，观感不变、正常路径省一步。 */
+  let splashTimer = setTimeout(() => {
+    splashTimer = null;
+    if (win && !win.isDestroyed() && !win.isVisible()) {
+      bootMark('splash-fallback');
+      createSplash();
+    }
+  }, 900);
+  const dropSplashTimer = () => { if (splashTimer) { clearTimeout(splashTimer); splashTimer = null; } };
   win = new BrowserWindow({
     width: 1220,
     height: 780,
@@ -14652,6 +15516,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      /* 启动器界面没有输入长文本的场景，关掉拼写检查省掉词典加载与后台线程（1.4.18） */
+      spellcheck: false,
       /* 插件自定义页面用 <webview> 承载（嵌在主窗口内容区里，像自带页面一样切换）；
          guest 与主文档进程隔离，宿主侧还有 will-navigate / 分区断网 / CSP 三道护栏（见 pluginPageHostHooks） */
       webviewTag: true,
@@ -14690,6 +15556,8 @@ function createWindow() {
     } catch (_) {}
   });
   win.once('ready-to-show', () => {
+    bootMark('ready-to-show');
+    dropSplashTimer();
     closeSplash();
     /* 自测进程不显示窗口（见 HEADLESS 注释）：桌面不弹窗，测试照样跑 */
     if (!HEADLESS && win && !win.isDestroyed()) {
@@ -14706,6 +15574,8 @@ function createWindow() {
      ready-to-show 兜底显示，白白多等几百毫秒）。 */
   if (!HEADLESS) {
     win.webContents.once('did-start-loading', () => {
+      bootMark('did-start-loading');
+      dropSplashTimer();
       if (win && !win.isDestroyed() && !win.isVisible()) {
         logLine('[win] did-start-loading 立刻显示主窗口');
         closeSplash();
@@ -14713,6 +15583,8 @@ function createWindow() {
       }
     });
     win.webContents.once('dom-ready', () => {
+      bootMark('dom-ready');
+      dropSplashTimer();
       if (win && !win.isDestroyed() && !win.isVisible()) {
         logLine('[win] dom-ready 显示主窗口（带启动遮罩）');
         closeSplash();
@@ -14724,7 +15596,23 @@ function createWindow() {
   /* 最大化 / 还原状态同步给渲染层（标题栏按钮切换图标） */
   win.on('maximize', () => send('win:maximized', true));
   win.on('unmaximize', () => send('win:maximized', false));
-  win.on('close', () => { logLine('[win] 主窗口收到关闭请求'); });
+  win.on('close', (e) => {
+    logLine('[win] 主窗口收到关闭请求');
+    /* 关到托盘（1.4.16）：只有真的「退出」（托盘菜单 / 系统关机 / 触发 QUITTING）才放行，
+       否则拦下关闭、藏起窗口、挂个托盘图标。HEADLESS 自测不参与（测试进程必须能正常退）。 */
+    if (!HEADLESS && !QUITTING && config.closeAction === 'tray') {
+      const t = ensureTray();
+      if (t) {
+        e.preventDefault();
+        win.hide();
+        if (!TRAY_HINTED) {
+          TRAY_HINTED = true;
+          send('app:toast', { msg: '已收进托盘，双击托盘图标可以回来（托盘右键 → 退出启动器）', type: 'ok' });
+        }
+        logLine('[win] 收进托盘');
+      }
+    }
+  });
   win.on('closed', () => { logLine('[win] 主窗口已销毁'); win = null; });
 }
 /* 冒烟 / 自测模式（LMC_SMOKE_*，见文件顶部 SMOKE_EARLY）跳过单实例锁：用户开着启动器时，
@@ -14913,6 +15801,12 @@ if (!gotLock) {
     if (wc.isLoading()) wc.once('did-finish-load', start); else start();
   }
   app.whenReady().then(async () => {
+    bootMark('app-ready');
+    /* 1.4.16：Windows 通知要归属到 AppUserModelID，否则 Notification 静默不出现 */
+    try { app.setAppUserModelId('com.xlc.ce.launcher'); } catch (_) {}
+    /* 代理 / 日志保留在窗口起来之前应用一次（配置里存的是上次保存的选择） */
+    applyProxy();
+    pruneLogs().catch(() => {});
     /* 下载速度采样常驻：每 500ms 算一次瞬时速率推给界面（没流量时自己安静，不发事件） */
     netTimer = setInterval(netTick, 500);
     /* 自测看门狗：无论测试脚本卡在哪一步（网络挂起 / 等待日志），到点强制退出。
@@ -15026,6 +15920,7 @@ if (!gotLock) {
     }
     logLine('[app] XLC Launcher ' + APP_VERSION + ' 启动 · electron=' + process.versions.electron + ' · gameDir=' + config.gameDir + ' · source=' + config.source);
     createWindow();
+    initXiaocBridge();
     scheduleAutoUpdateCheck();
     warmJavaCacheLater();
   });

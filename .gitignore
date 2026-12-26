@@ -8,11 +8,14 @@ dist/
 logs/
 diagnostics/
 .minecraft/
+browser/
 qa-out/
-qa-out.txt
-ui-out.txt
+qa/out/
 qa/tmpgame-*/
+qa/*.log
+qa/port.json
 .tmp-pano/
+.tmp-*/
 java-cache.json
 translator-cache.json
 detail-trans.json
@@ -33,3 +36,6 @@ website/downloads/
 # 本地测试临时文件
 *.log
 .tmp/
+
+# 启动脚本（本仓库不保留 start.bat，请用 npm start 启动）
+start.bat

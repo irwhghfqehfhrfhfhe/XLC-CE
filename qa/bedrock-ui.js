@@ -180,10 +180,14 @@ app.whenReady().then(async () => {
   })()`);
   ok(exp.btn && /实验性功能/.test(exp.group), '新增「实验性功能」分区，基岩版开关在里面', exp.group.slice(0, 16));
   ok(!exp.bg.includes('panorama'), '个性化背景里删掉了「MC 全景」', exp.bg.join(','));
-  ok(!!(await js(`typeof window.BEDROCK === 'object'`)), '基岩版模块已加载');
+  /* 1.4.18：bedrock.js（200KB）改成按需加载 —— 深色 / 浅色模式启动时不该为它付解析成本 */
+  ok((await js(`typeof window.BEDROCK === 'undefined' && typeof window.bdBoot === 'undefined'`)),
+    '深色模式启动时不加载基岩版脚本（按需拉取）');
 
   await js(`document.getElementById('btnBedrockTheme').click()`);
   await sleep(900);
+  ok(!!(await js(`typeof window.BEDROCK === 'object' && typeof window.bdBoot === 'function'`)),
+    '切到基岩版主题后脚本已按需加载');
 
   const d1 = await js(`(() => {
     const b = document.body;
@@ -489,7 +493,8 @@ app.whenReady().then(async () => {
       title: document.querySelector('#bdSheet .bd-ttl').textContent }))()`);
   ok(st1.on && st1.title === '设置', '设置弹层打开', st1.title);
   /* 1.4.5：设置里「功能」板块整个移除；「诊断」改成独立页签 */
-  ok(st1.tabs === 6 && st1.panes === 6, '6 个页签 / 6 个面板（功能页已删、诊断独立）', st1.tabs + '/' + st1.panes);
+  /* 1.4.16：设置按用户要求补齐 —— 15 个页签，每个功能单独一页 */
+  ok(st1.tabs === 15 && st1.panes === 15, '15 个页签 / 15 个面板（每个功能单独一页）', st1.tabs + '/' + st1.panes);
   ok(st1.cur && st1.cur.pane === 'general', '默认停在「通用」', st1.cur && st1.cur.pane);
   /* 1.4.9：设置打开时主菜单整层隐去，背景只剩全景（不再透出四个大按钮） */
   const veil1 = await js(`(() => {
@@ -525,11 +530,14 @@ app.whenReady().then(async () => {
   /* 1.4.4：界面页**不再有**主题切换按钮（以前点深色/浅色会直接掉回普通启动器） */
   const look = await js(`(() => ({ themeSeg: document.querySelectorAll('#bdSheet .bd-segbtn[data-set="theme"]').length,
       start: !!document.getElementById('bdStartPage'),
+      dens: document.querySelectorAll('#bdSheet .bd-segbtn[data-set="uiDensity"]').length,
+      zoom: document.querySelectorAll('#bdSheet .bd-segbtn[data-set="uiScale"]').length,
       tag: (document.querySelector('#bdSheet .bd-tag.cur') || {}).textContent || '',
       txt: document.getElementById('bdSheet').textContent }))()`);
   ok(look.themeSeg === 0, '界面页没有「切回深色 / 浅色」的按钮了', look.themeSeg + ' 个');
-  ok(look.start && look.tag === '基岩版', '界面页只显示当前外观 + 启动页选项', JSON.stringify({ tag: look.tag, start: look.start }));
-  ok(/实验性功能/.test(look.txt), '并写明回普通模式的唯一出口在「启动器设置 → 实验性功能」');
+  ok(look.tag === '基岩版' && look.dens === 3 && look.zoom === 4, '界面页显示当前外观 + 密度三档 + 缩放四档', JSON.stringify({ tag: look.tag, dens: look.dens, zoom: look.zoom }));
+  /* 1.4.16：连「去普通设置关主题」的文案也删了 —— 唯一出口是主菜单左上角那个开关 */
+  ok(!/实验性功能/.test(look.txt), '界面页不再引导去普通设置关主题（唯一出口是左上角开关）');
   await shot('bd-2d-look');
 
   /* 功能页：1.4.5 起整个板块移除 —— 页签和面板都不该再有 */
@@ -538,7 +546,8 @@ app.whenReady().then(async () => {
       nav: document.querySelectorAll('#bdSheet .bd-navitem').length,
       labels: Array.from(document.querySelectorAll('#bdSheet .bd-tab')).map(b => b.textContent).join('/') }))()`);
   ok(!funcGone.tab && !funcGone.pane, '设置里没有「功能」页签 / 面板了');
-  ok(funcGone.labels === '通用/游戏/界面/音效/诊断/关于', '页签是 通用 / 游戏 / 界面 / 音效 / 诊断 / 关于', funcGone.labels);
+  ok(funcGone.labels === '通用/启动与窗口/游戏与内存/Java 与参数/下载源/下载行为/网络代理/界面/主菜单布局/音效/存档与备份/数据与缓存/诊断/更新/关于',
+    '页签是 15 个独立功能页（顺序正确）', funcGone.labels);
   ok(funcGone.nav === 0, '那一堆页面入口也一起没了', funcGone.nav + ' 个');
 
   /* ---- 4b. 诊断页签（1.4.5）：内容整块借过来，逻辑还是原来那套 ---- */
@@ -560,7 +569,8 @@ app.whenReady().then(async () => {
   await shot('bd-9-diag-tab');
 
   /* 切到别的页签：借走的内容要还回 #page-diag，否则原生诊断页会变空 */
-  await js(`document.querySelector('#bdSheet .bd-tab[data-tab="about"]').click()`);
+  /* 1.4.16 起「更新」和「关于」拆成两页，更新卡在 update 页 */
+  await js(`document.querySelector('#bdSheet .bd-tab[data-tab="update"]').click()`);
   await sleep(400);
   const dgBack = await js(`(() => ({ host: document.querySelectorAll('#bdDiagPane > *').length,
       back: document.querySelectorAll('#page-diag > *').length }))()`);
@@ -574,8 +584,8 @@ app.whenReady().then(async () => {
       jumps: document.querySelectorAll('#bdSheet .bd-pane.on [data-go]').length,
       old: document.querySelectorAll('#bdSheet .bd-pane.on [data-act="openacc"]').length,
       txt: document.querySelector('#bdSheet .bd-pane.on').textContent }))()`);
-  ok(ab.pane === 'about' && ab.ver === VERSION, '关于页显示当前版本号', ab.ver);
-  ok(ab.chk && ab.dl, '关于页有「检查更新」和「打开下载页」两颗按钮');
+  ok(ab.pane === 'update' && ab.ver === VERSION, '「更新」页显示当前版本号', ab.ver);
+  ok(ab.chk && ab.dl, '「更新」页有「检查更新」和「打开下载页」两颗按钮');
   ok(ab.jumps === 0 && ab.old === 0 && !/完整设置/.test(ab.txt),
     '「完整设置 / 诊断 / 账户」那几颗入口按钮都撤了', ab.jumps + '/' + ab.old);
 
@@ -589,16 +599,32 @@ app.whenReady().then(async () => {
   ok(/ok/.test(up1.cls), '状态灯变绿（ok）', up1.cls);
   await shot('bd-9c-about');
 
-  /* 有新版时：黄灯 + 一个「前往下载页」按钮 */
+  /* 有新版时（1.4.17）：直接弹游戏里那种「有更新可用」对话框 */
   stub['update:check'] = () => ({ ok: true, current: VERSION, latest: '9.9.9', hasUpdate: true,
     notes: '修了一堆问题', checkedAt: Date.now() });
   await js(`document.querySelector('#bdSheet [data-act="chkupd"]').click()`);
   await sleep(900);
-  const up2 = await js(`(() => ({ state: document.getElementById('bdUpdStateTx').textContent,
-      cls: document.getElementById('bdUpdState').className,
-      go: !!document.querySelector('#bdUpdOut [data-act="opendl"]') }))()`);
-  ok(/发现新版本 9.9.9/.test(up2.state) && /new/.test(up2.cls) && up2.go,
-    '有新版时黄灯 + 结果里有「前往下载页」', JSON.stringify(up2));
+  const dlg = JSON.parse(await js(`JSON.stringify({
+      cls: document.getElementById('bdSheet').className,
+      title: (document.querySelector('#bdSheet .bd-mc-title span') || {}).textContent || '',
+      img: (document.querySelector('#bdSheet .bd-mc-img img') || {}).getAttribute ? document.querySelector('#bdSheet .bd-mc-img img').getAttribute('src') : '',
+      cancel: (document.querySelector('#bdSheet .bd-mc-btn:not(.bd-mc-green)') || {}).textContent || '',
+      green: (document.querySelector('#bdSheet .bd-mc-green') || {}).textContent || '',
+      txt: (document.querySelector('#bdSheet .bd-mc-body') || {}).textContent || ''
+    })`));
+  ok(/bd-mc/.test(dlg.cls) && dlg.title === '有更新可用', '有新版时弹出「有更新可用」对话框', dlg.title);
+  ok(dlg.green === '立即更新' && dlg.cancel === '取消' && /icon\.png/.test(dlg.img),
+    '绿键是「立即更新」、取消不变、中间图换成启动器图标', JSON.stringify({ g: dlg.green, c: dlg.cancel, i: dlg.img }));
+  ok(/9\.9\.9/.test(dlg.txt) && /修了一堆问题/.test(dlg.txt), '弹窗正文里写了更新内容', dlg.txt.slice(0, 40));
+
+  /* 点「取消」：回到设置「关于」页，黄灯 + 「前往下载页」还在 */
+  await js(`document.querySelector('#bdSheet .bd-mc-btn:not(.bd-mc-green)').click()`);
+  await sleep(700);
+  const up2 = JSON.parse(await js(`JSON.stringify({ state: (document.getElementById('bdUpdStateTx') || {}).textContent || '',
+      cls: (document.getElementById('bdUpdState') || {}).className || '',
+      go: !!document.querySelector('#bdUpdOut [data-act="opendl"]') })`));
+  ok(/发现新版本 9\.9\.9/.test(up2.state) && /new/.test(up2.cls) && up2.go,
+    '取消后回到「更新」页：黄灯 + 结果里有「前往下载页」', JSON.stringify(up2));
   stub['update:check'] = () => ({ ok: true, current: VERSION, latest: VERSION, hasUpdate: false });
 
   /* ---- 4d. 满屏诊断页还在（侧栏「诊断」走的还是它） ---- */

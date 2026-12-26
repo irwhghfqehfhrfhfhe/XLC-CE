@@ -1,0 +1,299 @@
+/* ============================================================
+   XLC CE · 液态玻璃（Liquid Glass）
+   设置 → 个性化 → 液态玻璃 打开时生效（body.liquid）。
+
+   参考 Apple iOS 26 Liquid Glass 的网页做法：
+   - backdrop-filter: blur() saturate(180%) 做实时模糊（背景一动，玻璃跟着变）
+   - 半透明填充 + 1px 亮边 + 顶部内高光 + 底部内暗线，做出「一块玻璃」的体积
+   - 背后有流动的彩色光球（#liquidBg），玻璃实时把它模糊/折射出来
+   - 侧栏是竖向玻璃胶囊，四个入口：主页 / 下载 / 工具箱 / 设置
+   ============================================================ */
+
+/* ---------- 0. 动态背景（实时渲染的光球） ---------- */
+#liquidBg{
+  position: fixed; inset: 0; z-index: 0; display: none; overflow: hidden; pointer-events: none;
+  background: radial-gradient(130% 90% at 50% -10%, #0c1626 0%, #05070c 62%);
+}
+body.liquid #liquidBg{ display: block; }
+
+#liquidBg i{
+  position: absolute; display: block; border-radius: 50%;
+  filter: blur(64px); opacity: .78; will-change: transform;
+  mix-blend-mode: screen;
+}
+#liquidBg i:nth-child(1){ width:44vmax; height:44vmax; left:-14vmax; top:-16vmax;
+  background: radial-gradient(circle at 40% 40%, #34d399 0%, rgba(52,211,153,0) 68%);
+  animation: lb-a 19s ease-in-out infinite alternate; }
+#liquidBg i:nth-child(2){ width:40vmax; height:40vmax; right:-12vmax; top:-8vmax;
+  background: radial-gradient(circle at 50% 50%, #38bdf8 0%, rgba(56,189,248,0) 68%);
+  animation: lb-b 23s ease-in-out infinite alternate; }
+#liquidBg i:nth-child(3){ width:46vmax; height:46vmax; left:22vw; bottom:-24vmax;
+  background: radial-gradient(circle at 50% 50%, #818cf8 0%, rgba(129,140,248,0) 68%);
+  animation: lb-c 27s ease-in-out infinite alternate; }
+#liquidBg i:nth-child(4){ width:30vmax; height:30vmax; right:6vw; bottom:-8vmax;
+  background: radial-gradient(circle at 50% 50%, #f472b6 0%, rgba(244,114,182,0) 68%);
+  animation: lb-d 21s ease-in-out infinite alternate; }
+#liquidBg i:nth-child(5){ width:26vmax; height:26vmax; left:8vw; top:30vh;
+  background: radial-gradient(circle at 50% 50%, #fbbf24 0%, rgba(251,191,36,0) 68%);
+  animation: lb-e 25s ease-in-out infinite alternate; }
+
+@keyframes lb-a{ from{ transform:translate3d(0,0,0) scale(1); } to{ transform:translate3d(16vw,10vh,0) scale(1.18); } }
+@keyframes lb-b{ from{ transform:translate3d(0,0,0) scale(1.1); } to{ transform:translate3d(-14vw,14vh,0) scale(.9); } }
+@keyframes lb-c{ from{ transform:translate3d(0,0,0) scale(.95); } to{ transform:translate3d(-18vw,-10vh,0) scale(1.12); } }
+@keyframes lb-d{ from{ transform:translate3d(0,0,0) scale(1); } to{ transform:translate3d(-8vw,-16vh,0) scale(1.2); } }
+@keyframes lb-e{ from{ transform:translate3d(0,0,0) scale(1); } to{ transform:translate3d(22vw,-4vh,0) scale(.85); } }
+
+/* 指针跟光：鼠标划过的位置多一点反光（实时） */
+#liquidBg::after{
+  content:''; position:absolute; inset:0;
+  background: radial-gradient(520px circle at var(--lb-x, 50vw) var(--lb-y, 40vh),
+              rgba(255,255,255,.09), rgba(255,255,255,0) 62%);
+  transition: background .12s linear;
+}
+
+/* ---------- 1. 基础：让背景能透进来 ---------- */
+body.liquid{ background:#05070c; }
+body.liquid #app{ position:relative; z-index:1; background:transparent !important; }
+body.liquid #body{ background:transparent !important; }
+body.liquid .page{ background:transparent !important; }
+
+/* 玻璃材质变量 + 提亮文字（玻璃后面是彩色光，原来的灰字对比不够） */
+body.liquid{
+  --tx: #f5f8fc;
+  --tx2: #d4dce8;
+  --tx3: #a9b5c6;
+  --lg-blur: 20px;
+  --lg-sat: 185%;
+  --lg-fill: linear-gradient(150deg, rgba(255,255,255,.17) 0%, rgba(255,255,255,.055) 46%, rgba(255,255,255,.10) 100%);
+  --lg-line: rgba(255,255,255,.25);
+  --lg-hi: rgba(255,255,255,.55);
+  --lg-dn: rgba(0,0,0,.22);
+  --lg-shadow: 0 14px 40px -12px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.22);
+}
+
+/* ---------- 2. 卡片 / 面板：液态玻璃 ---------- */
+body.liquid .card,
+body.liquid .set-card,
+body.liquid .hero,
+body.liquid .bd-sheet,
+body.liquid #modalBox,
+body.liquid .modal,
+body.liquid .vsel-panel,
+body.liquid .plg-card,
+body.liquid .tool-card{
+  background: var(--lg-fill) !important;
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  border: 1px solid var(--lg-line) !important;
+  box-shadow:
+    inset 0 1px 0 var(--lg-hi),
+    inset 0 -1px 0 var(--lg-dn),
+    inset 0 0 0 1px rgba(255,255,255,.045),
+    var(--lg-shadow) !important;
+}
+body.liquid .plg-card,
+body.liquid .tool-card{
+  background: linear-gradient(150deg, rgba(255,255,255,.11), rgba(255,255,255,.035)) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(170%);
+  backdrop-filter: blur(12px) saturate(170%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 4px 16px rgba(0,0,0,.22) !important;
+}
+
+/* 卡片头部的小标题：保持可读 */
+body.liquid .card h3, body.liquid .set-group h2{ text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+
+/* ---------- 3. 按钮：玻璃胶囊 ---------- */
+body.liquid .btn:not(.primary):not(.danger):not(.upd),
+body.liquid .ghost-btn,
+body.liquid .mini,
+body.liquid .tab:not(.active),
+body.liquid .chip,
+body.liquid .theme-opt,
+body.liquid .rail-pos,
+body.liquid .vsel-btn,
+body.liquid .sw{
+  background: linear-gradient(160deg, rgba(255,255,255,.17) 0%, rgba(255,255,255,.06) 52%, rgba(255,255,255,.10) 100%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(180%);
+  border: 1px solid rgba(255,255,255,.24) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.48), inset 0 -1px 0 rgba(0,0,0,.14), 0 6px 18px -6px rgba(0,0,0,.42) !important;
+  color: #f2f6fb !important;
+}
+body.liquid .btn:not(.primary):not(.danger):not(.upd):hover,
+body.liquid .ghost-btn:hover,
+body.liquid .mini:hover,
+body.liquid .tab:not(.active):hover,
+body.liquid .theme-opt:hover,
+body.liquid .rail-pos:hover{
+  background: linear-gradient(160deg, rgba(255,255,255,.26) 0%, rgba(255,255,255,.10) 52%, rgba(255,255,255,.16) 100%) !important;
+  border-color: rgba(255,255,255,.40) !important;
+}
+
+/* 主按钮：保留强调色，但做成有色玻璃（iOS 的 tinted glass） */
+body.liquid .btn.primary{
+  background: linear-gradient(160deg,
+      color-mix(in srgb, var(--acc) 72%, #ffffff 28%) 0%,
+      var(--acc) 46%,
+      color-mix(in srgb, var(--acc) 78%, #000000 22%) 100%) !important;
+  border: 1px solid rgba(255,255,255,.30) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.62), inset 0 -1px 0 rgba(0,0,0,.20), 0 8px 22px var(--acc-a30, rgba(0,0,0,.3)) !important;
+  text-shadow: 0 1px 1px rgba(0,0,0,.25);
+}
+body.liquid .btn.danger{
+  background: linear-gradient(160deg, rgba(255,120,120,.42), rgba(255,80,80,.24)) !important;
+  border-color: rgba(255,150,150,.40) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 6px 18px rgba(160,20,20,.25) !important;
+}
+body.liquid .btn.upd{
+  background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(123,212,92,.14)) !important;
+  border-color: rgba(255,255,255,.26) !important;
+}
+
+/* 选中的 tab */
+body.liquid .tab.active{
+  background: linear-gradient(160deg, rgba(255,255,255,.26), rgba(255,255,255,.10)) !important;
+  border: 1px solid rgba(255,255,255,.36) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 14px rgba(0,0,0,.28) !important;
+  color: #fff !important;
+}
+
+/* ---------- 4. 输入框 / 下拉 ---------- */
+body.liquid input[type="text"],
+body.liquid input[type="number"],
+body.liquid input[type="password"],
+body.liquid select,
+body.liquid textarea{
+  background: rgba(255,255,255,.075) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(170%);
+  backdrop-filter: blur(12px) saturate(170%);
+  border: 1px solid rgba(255,255,255,.22) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.20), inset 0 -1px 0 rgba(0,0,0,.22) !important;
+  color: #f2f6fb !important;
+}
+body.liquid input:focus, body.liquid select:focus, body.liquid textarea:focus{
+  border-color: rgba(255,255,255,.48) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 0 0 3px rgba(255,255,255,.14) !important;
+}
+
+/* 单选行 / 主题选项里被选中的那份：给一圈亮玻璃 */
+body.liquid .radio-row:has(input:checked),
+body.liquid .theme-opt.active,
+body.liquid .rail-pos.active{
+  background: linear-gradient(160deg, rgba(255,255,255,.22), rgba(255,255,255,.07)) !important;
+  border-color: rgba(255,255,255,.40) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 16px rgba(0,0,0,.28) !important;
+}
+
+/* ---------- 5. 侧边栏：竖向玻璃胶囊（参考图那种悬浮胶囊 + 圆形按钮） ---------- */
+body.liquid #rail{
+  width: 82px;
+  background: transparent !important;
+  border-right: none !important;
+  padding: 14px 6px 18px;
+  overflow: visible;
+  /* 用户要求：液态玻璃的图标胶囊放左下角（不要左上角）；右侧模式会自然落在右下角 */
+  justify-content: flex-end;
+}
+body.liquid #railNav{
+  width: 64px;
+  flex: 0 0 auto;
+  max-height: 100%;
+  padding: 7px 6px;
+  gap: 2px;
+  border-radius: 32px;
+  background: linear-gradient(180deg, rgba(255,255,255,.20) 0%, rgba(255,255,255,.06) 48%, rgba(255,255,255,.11) 100%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgba(255,255,255,.30);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.60),
+    inset 0 -1px 0 rgba(0,0,0,.22),
+    inset 0 0 0 1px rgba(255,255,255,.05),
+    0 16px 40px -10px rgba(0,0,0,.55),
+    0 3px 10px rgba(0,0,0,.28);
+  scrollbar-width: none;
+}
+body.liquid #railNav::-webkit-scrollbar{ width:0; height:0; }
+
+/* 竖向：每个入口是一颗玻璃圆钮；选中那项是带色的玻璃胶囊 */
+body.liquid .rail-btn{
+  width: 46px; height: 46px; margin: 0 auto;
+  border-radius: 999px;
+  background: transparent !important;
+  color: rgba(255,255,255,.78) !important;
+  transition: background .22s ease, color .22s ease, transform .22s cubic-bezier(.34,1.56,.64,1), box-shadow .22s ease;
+}
+body.liquid .rail-btn:hover{
+  background: rgba(255,255,255,.16) !important;
+  color: #fff !important;
+  transform: scale(1.06);
+}
+body.liquid .rail-btn:active{ transform: scale(.94); }
+body.liquid .rail-btn.active{
+  background:
+    radial-gradient(120% 120% at 30% 15%, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 46%),
+    linear-gradient(160deg, color-mix(in srgb, var(--acc) 70%, #ffffff 30%), var(--acc) 58%, color-mix(in srgb, var(--acc) 76%, #000 24%)) !important;
+  color: #fff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.70),
+    inset 0 -1px 0 rgba(0,0,0,.25),
+    0 6px 18px -2px var(--acc-a40, rgba(0,0,0,.4)),
+    0 0 22px -4px var(--acc-a30, rgba(0,0,0,.3)) !important;
+}
+body.liquid .rail-btn.active .ic{ filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+
+/* 只留四个入口：主页 / 下载 / 工具箱 / 设置（其余按钮在液态玻璃下收起） */
+body.liquid #railNav .rail-btn:not([data-page="home"]):not([data-page="download"]):not([data-page="tools"]):not([data-page="settings"]){
+  display: none !important;
+}
+
+/* 侧栏在顶部/底部（横的）时：液态玻璃下仍保持胶囊形状（用户偏好竖的，默认左侧） */
+body.liquid.rail-top #rail, body.liquid.rail-bottom #rail{
+  width: 100%; height: 78px; padding: 8px 14px;
+  flex-direction: row; align-items: center;
+}
+body.liquid.rail-top #railNav, body.liquid.rail-bottom #railNav{
+  flex-direction: row; width: auto; height: 62px; padding: 6px 8px; border-radius: 32px;
+  align-items: center;
+}
+
+/* ---------- 6. 顶栏 / 标题：玻璃条 ---------- */
+body.liquid .topbar, body.liquid header.top, body.liquid #titlebar{
+  background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.05)) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  border-bottom: 1px solid rgba(255,255,255,.16) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35) !important;
+}
+
+/* ---------- 7. 弹层/遮罩里的玻璃 ---------- */
+body.liquid .modal-mask, body.liquid #modalMask{ background: rgba(3,6,12,.55) !important; }
+body.liquid .toast{ background: linear-gradient(160deg, rgba(255,255,255,.22), rgba(255,255,255,.08)) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid rgba(255,255,255,.35) !important; color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 10px 30px rgba(0,0,0,.4) !important; }
+
+/* ---------- 8. 工具箱里的插件区（液态玻璃下由 JS 搬进来） ---------- */
+#toolsPlgHost{ margin-top: 18px; }
+#toolsPlgHost[hidden]{ display: none !important; }
+#toolsPlgHost .plg-home-head{ margin: 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--tx); }
+
+/* ---------- 9. 降级：系统开了「减少动态效果」就停掉光球动画 ---------- */
+@media (prefers-reduced-motion: reduce){
+  #liquidBg i{ animation: none !important; }
+}
+
+/* 文字可读性：玻璃背景上给正文/说明加一层轻微投影 */
+body.liquid .page-head p,
+body.liquid .hint,
+body.liquid .sg-desc,
+body.liquid .set-group h2,
+body.liquid .field-line span,
+body.liquid .radio-main span{ color: var(--tx2) !important; }
+body.liquid .set-group h2{ text-shadow: 0 1px 2px rgba(0,0,0,.45); }
+
+/* 液态玻璃开关：左侧说明占满，按钮不换行不挤 */
+#btnLiquid{ flex:none; white-space:nowrap; }
+#btnLiquid + *, body.liquid .field-line:has(#btnLiquid) > span:first-child{
+  flex:1 1 auto; min-width:0;
+}

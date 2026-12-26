@@ -82,6 +82,163 @@ function toast(msg, type) {
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, 3400);
 }
 window.lmc.on('app:toast', (d) => toast(d.msg, d.type));
+
+/* ---------------- 进度（1.4.22） ----------------
+ * 像游戏里的「达成进度！」：解锁时右上角滑入一块金色小牌，配两声上行短铃。
+ * 只存在配置的一个字段 advs 里（已解锁 id 数组）—— 没有云端、没有积分、没有排行，
+ * 也不需要联网；离线怎么玩都在。
+ * 解锁是单向的：进过一次 advs 就永远算解锁，重复触发直接返回 false，
+ * 所以调用方不必自己去判重。任何界面（含基岩版）都走同一个 advUnlock。 */
+const ADV_ICON = {
+  grass: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#8b5a2b"/><rect width="16" height="5" fill="#63a83a"/><rect y="5" width="16" height="1" fill="#437a25"/><rect x="2" y="7" width="2" height="2" fill="#6f4520"/><rect x="9" y="10" width="3" height="2" fill="#6f4520"/><rect x="4" y="12" width="2" height="2" fill="#a87340"/><rect x="12" y="8" width="2" height="2" fill="#a87340"/></svg>',
+  compass: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#4b4b4b"/><rect x="1" y="1" width="14" height="14" fill="#d6d6d6"/><rect x="2" y="2" width="12" height="12" fill="#7d7d7d"/><rect x="7" y="3" width="2" height="5" fill="#e0403f"/><rect x="7" y="8" width="2" height="5" fill="#f0f0f0"/><rect x="6" y="7" width="4" height="2" fill="#5a5a5a"/></svg>',
+  diamond: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="2" width="4" height="1" fill="#d6fffb"/><rect x="4" y="3" width="8" height="2" fill="#5ce8d8"/><rect x="2" y="5" width="12" height="4" fill="#4bd7c6"/><rect x="4" y="9" width="8" height="2" fill="#3cb9ab"/><rect x="6" y="11" width="4" height="2" fill="#2f9c90"/><rect x="5" y="4" width="3" height="3" fill="#b8fff8"/></svg>',
+  sword: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="11" y="1" width="3" height="3" fill="#e8ffff"/><rect x="9" y="3" width="3" height="3" fill="#6ce6da"/><rect x="7" y="5" width="3" height="3" fill="#4bd7c6"/><rect x="5" y="7" width="3" height="3" fill="#6ce6da"/><rect x="3" y="9" width="3" height="3" fill="#c9a24a"/><rect x="2" y="11" width="3" height="3" fill="#7a4a22"/></svg>',
+  bench: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#a37542"/><rect width="16" height="3" fill="#8b5f33"/><rect x="1" y="4" width="6" height="5" fill="#c29457"/><rect x="9" y="4" width="6" height="5" fill="#c29457"/><rect x="1" y="10" width="6" height="5" fill="#c29457"/><rect x="9" y="10" width="6" height="5" fill="#c29457"/></svg>',
+  torch: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="6" width="4" height="9" fill="#8b5a2b"/><rect x="6" y="9" width="4" height="6" fill="#a87340"/><rect x="5" y="2" width="6" height="1" fill="#fff3a8"/><rect x="4" y="3" width="8" height="2" fill="#ffd257"/><rect x="5" y="5" width="6" height="2" fill="#ff9b28"/><rect x="6" y="7" width="4" height="2" fill="#c96d12"/></svg>',
+  book: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="2" width="12" height="12" fill="#7a4a22"/><rect x="3" y="3" width="10" height="10" fill="#f0e6d2"/><rect x="3" y="3" width="2" height="10" fill="#a87340"/><rect x="6" y="5" width="6" height="1" fill="#c9c0ad"/><rect x="6" y="8" width="6" height="1" fill="#c9c0ad"/><rect x="6" y="11" width="4" height="1" fill="#c9c0ad"/></svg>',
+  chest: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#6d4520"/><rect x="1" y="3" width="14" height="10" fill="#a87340"/><rect x="1" y="3" width="14" height="3" fill="#8b5a2b"/><rect x="1" y="7" width="14" height="1" fill="#6d4520"/><rect x="7" y="6" width="2" height="4" fill="#4b4b4b"/><rect x="7" y="7" width="2" height="2" fill="#e8c34a"/></svg>',
+  apple: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="7" y="1" width="2" height="3" fill="#6d4520"/><rect x="9" y="2" width="3" height="2" fill="#63a83a"/><rect x="4" y="4" width="8" height="2" fill="#c9403f"/><rect x="3" y="6" width="10" height="6" fill="#dc4b48"/><rect x="4" y="12" width="8" height="2" fill="#b53733"/><rect x="5" y="6" width="2" height="2" fill="#ff8b7a"/></svg>',
+  bed: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#3c4a5a"/><rect x="1" y="7" width="14" height="5" fill="#c9403f"/><rect x="1" y="5" width="4" height="3" fill="#e8e8e8"/><rect x="1" y="12" width="2" height="3" fill="#8b5a2b"/><rect x="13" y="12" width="2" height="3" fill="#8b5a2b"/><rect x="5" y="6" width="9" height="2" fill="#e0524f"/></svg>',
+  pickaxe: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="7" y="3" width="2" height="11" fill="#a87340"/><rect x="2" y="2" width="12" height="2" fill="#c6c6c6"/><rect x="1" y="3" width="3" height="2" fill="#9a9a9a"/><rect x="12" y="3" width="3" height="2" fill="#9a9a9a"/><rect x="7" y="2" width="2" height="3" fill="#8a8a8a"/></svg>',
+  trophy: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="3" y="2" width="10" height="2" fill="#f5d76e"/><rect x="2" y="4" width="2" height="4" fill="#e8c34a"/><rect x="12" y="4" width="2" height="4" fill="#e8c34a"/><rect x="4" y="4" width="8" height="4" fill="#f5d76e"/><rect x="5" y="8" width="6" height="2" fill="#e8c34a"/><rect x="7" y="10" width="2" height="2" fill="#c9a24a"/><rect x="5" y="12" width="6" height="2" fill="#e8c34a"/><rect x="4" y="14" width="8" height="2" fill="#c9a24a"/></svg>'
+};
+/* desc 只是给人看的说明，不参与判定；正式版会在这里继续加条目，加一条就多一个可解锁的。
+   1.4.23 起从 5 条扩到 13 条 —— 每一条都有真实触发点，全部只写本机配置（advs），
+   不联网、不计分、不做排行；最后一条是元进度，前面全收齐自动亮。 */
+const ADV_DEFS = [
+  { id: 'first_boot',    icon: 'grass',   name: '初次见面',      desc: '第一次打开 XLC CE Launcher' },
+  { id: 'theme_bedrock', icon: 'compass', name: '换了个世界',    desc: '把界面切成基岩版' },
+  { id: 'theme_light',   icon: 'book',    name: '天亮了',        desc: '把界面切成浅色模式' },
+  { id: 'settings_open', icon: 'bench',   name: '想去哪就去哪',  desc: '打开设置（普通界面或基岩版都算）' },
+  { id: 'adv_open',      icon: 'torch',   name: '收集癖',        desc: '第一次打开成就页' },
+  { id: 'download_ver',  icon: 'diamond', name: '取件成功',      desc: '装好第一个游戏版本' },
+  { id: 'launch_game',   icon: 'sword',   name: '进入世界',      desc: '第一次把游戏跑起来' },
+  { id: 'plugin_on',     icon: 'pickaxe', name: '插件工匠',      desc: '启用一个启动器插件' },
+  { id: 'saves_page',    icon: 'chest',   name: '存档管家',      desc: '打开存档页看一眼自己的世界' },
+  { id: 'diag_page',     icon: 'apple',   name: '老中医',        desc: '打开诊断页' },
+  { id: 'mp_room',       icon: 'bed',     name: '一起玩',        desc: '建成或加入一次联机房间' },
+  { id: 'upd_swap',      icon: 'trophy',  name: '自我进化',      desc: '用启动器内更新把自己换成新版本' },
+  { id: 'adv_all',       icon: 'trophy',  name: '全部收齐',      desc: '拿到上面所有进度' }
+];
+const ADV = { booted: false, lastTheme: '', queue: [], busy: false, ac: null };
+
+function advHas(id) {
+  const list = (S.config && Array.isArray(S.config.advs)) ? S.config.advs : [];
+  return list.indexOf(id) >= 0;
+}
+function advDef(id) { return ADV_DEFS.find((d) => d.id === id) || null; }
+/* 已解锁数量 / 总数：给设置页那行「进度 3 / 5」用 */
+function advProgress() {
+  return { got: ADV_DEFS.filter((d) => advHas(d.id)).length, total: ADV_DEFS.length };
+}
+/* 解锁一个进度。返回 true 表示「这次才第一次解锁」——
+   调用方可以据此决定要不要顺带做点别的；重复触发返回 false，不会重复弹。 */
+async function advUnlock(id) {
+  const d = advDef(id);
+  if (!d || advHas(id)) return false;
+  const list = ((S.config && Array.isArray(S.config.advs)) ? S.config.advs : []).slice();
+  list.push(id);
+  S.config.advs = list;                       /* 先落内存：紧接着的 advHas 立刻读得到 */
+  try { S.config = await window.lmc.saveConfig({ advs: list }); } catch (_) {}
+  advPlay(d);
+  /* 元进度：「全部收齐」不靠自己点，前面 12 条都亮了才跟着亮（adv_all 自己不再回头触发） */
+  if (id !== 'adv_all' && !advHas('adv_all')) {
+    const rest = ADV_DEFS.filter((x) => x.id !== 'adv_all');
+    if (rest.every((x) => advHas(x.id))) advUnlock('adv_all');
+  }
+  /* 基岩版左下角那颗「成就 N / 13」跟着变（没加载基岩版时这里是空操作） */
+  try { if (window.BEDROCK && typeof window.BEDROCK.paintAdv === 'function') window.BEDROCK.paintAdv(); } catch (_) {}
+  return true;
+}
+window.advUnlock = advUnlock;                 /* 基岩版 / 测试脚本共用同一个入口 */
+window.advState = () => ({ defs: ADV_DEFS.map((d) => Object.assign({ got: advHas(d.id) }, d)), progress: advProgress() });
+window.advIconHtml = (k) => ADV_ICON[k] || '';
+
+/* 两声上行短铃（MC 成就提示的听感）。用 WebAudio 合成，不占包体积、不依赖音频文件；
+   跟随「界面音效」开关与音量，关掉就完全静音。被系统策略拦下时静默。 */
+function advSound() {
+  try {
+    const c = S.config || {};
+    if (c.uiSound === false) return;
+    const v = typeof c.uiSoundVol === 'number' ? c.uiSoundVol : 0.55;
+    if (v <= 0.001) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ADV.ac = ADV.ac || new AC();
+    const ac = ADV.ac;
+    if (ac.state === 'suspended') ac.resume();
+    const t0 = ac.currentTime + 0.01;
+    [[988, 0], [1319, 0.1]].forEach(([f, dt]) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + dt);
+      g.gain.exponentialRampToValueAtTime(0.2 * v, t0 + dt + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.4);
+      o.connect(g); g.connect(ac.destination);
+      o.start(t0 + dt); o.stop(t0 + dt + 0.42);
+    });
+  } catch (_) {}
+}
+/* 排队播放：同时解锁好几个时（补发 / 连续触发）一块一块来，不叠成一堆 */
+function advPlay(def) {
+  ADV.queue.push(def);
+  if (!ADV.busy) advNext();
+}
+function advNext() {
+  const def = ADV.queue.shift();
+  const box = document.getElementById('advStack');
+  if (!def || !box) { ADV.busy = false; return; }
+  ADV.busy = true;
+  while (box.children.length >= 3) box.firstChild.remove();
+  const n = el('div', 'adv-toast');
+  n.innerHTML =
+    '<span class="adv-ic">' + (ADV_ICON[def.icon] || '') + '</span>' +
+    '<span class="adv-tx"><i>达成进度！</i><b>' + esc(def.name) + '</b></span>';
+  box.appendChild(n);
+  advSound();
+  setTimeout(() => {
+    n.classList.add('out');
+    setTimeout(() => { n.remove(); ADV.busy = false; advNext(); }, 560);
+  }, 4200);
+}
+
+/* ---------------- 成就页（1.4.23） ----------------
+ * 普通界面左侧侧栏的「成就」页 + 基岩版左下角那颗按钮，看的是同一份 advs。
+ * 未解锁的只给一个灰方块与「？？？」，跟游戏里一样不剧透；
+ * 「打开成就页」本身就 unlock 一次 adv_open，所以先把解锁跑完再画，计数才不会慢一拍。 */
+async function renderAdvPage() {
+  const grid = $('#advGrid');
+  if (!grid) return;
+  try { await advUnlock('adv_open'); } catch (_) {}
+  paintAdvPage();
+}
+function paintAdvPage() {
+  /* 成就功能已移除（1.4.25）：页面与侧栏入口都删了，这里留空保护，防止旧调用炸 */
+  if (!document.getElementById('advGrid')) return;
+  const grid = $('#advGrid'); if (!grid) return;
+  const rows = ADV_DEFS.map((d) => ({ d, got: advHas(d.id) }));
+  const got = rows.filter((x) => x.got).length, total = ADV_DEFS.length;
+  const sum = $('#advSum'); if (sum) sum.textContent = got + ' / ' + total;
+  const fill = $('#advBarFill');
+  if (fill) fill.style.width = (total ? (got / total) * 100 : 0).toFixed(1) + '%';
+  const hint = $('#advHint');
+  if (hint) hint.innerHTML = got >= total
+    ? '全部收齐了 —— 谢谢你把这些角落都走了一遍。剩下的时间，去游戏里冒险吧。'
+    : '还有 <b>' + (total - got) + '</b> 条没亮：不用刻意刷，正常用启动器就会一条条自己亮起来。';
+  grid.innerHTML = rows.map(({ d, got: ok }) =>
+    '<div class="adv-cell' + (ok ? ' got' : '') + '" title="' + esc(ok ? d.desc : '还没解锁 · 正常用启动器就会亮起来') + '">' +
+      '<div class="adv-cell-ic">' + (ADV_ICON[d.icon] || '') +
+        (ok ? '' : '<span class="adv-lock"><svg class="ic sm"><use href="#i-lock"/></svg></span>') +
+      '</div>' +
+      '<div class="adv-cell-tx"><b>' + esc(ok ? d.name : '？？？') + '</b>' +
+        '<span>' + (ok ? esc(d.desc) : '还没解锁') + '</span></div>' +
+      (ok ? '<span class="adv-cell-ok"><svg class="ic sm"><use href="#i-check"/></svg></span>' : '') +
+    '</div>').join('');
+}
+window.advPaint = paintAdvPage;
+
 function setStatus(text, busy) {
   $('#stText').textContent = text;
   $('#stDot').className = 'st-dot' + (busy ? ' busy' : '');
@@ -280,6 +437,8 @@ function fillDiagInstances() {
 }
 let RAIL_POS = 'left';       /* 当前侧边栏方向：left | top | right | bottom（applyRailPosition 里同步） */
 function gotoPage(name, opts) {
+  /* 进度「想去哪就去哪」：真的翻到设置页就算（点一下没进去不算，用 want 判更准） */
+  if (name === 'settings') advUnlock('settings_open');
   /* 离开账户页就闭嘴：那首音轨 3 分钟，切到别的页面还在响会让人以为中了毒 */
   if (name !== 'account') stopSkinTaunt();
   /* 基岩版主题下「下载」是单独一页（#page-bedrock-dl：满屏全景 + 方块按钮），
@@ -296,6 +455,12 @@ function gotoPage(name, opts) {
   let bedMp = false;
   if (name === 'mp' && !(opts && opts.full) && document.body.classList.contains('bedrock-mode')) {
     name = 'bedrock'; bedMp = true;
+  }
+  /* 成就（1.4.23）：基岩版主题下侧栏那颗「成就」也要落在基岩版面板里 ——
+     不然会突然冒出一个深色普通页，跟刚才的方块界面完全不是一套。 */
+  /* 成就功能已移除（1.4.25）：页面与入口都没了，旧配置里的 startPage=adv 直接回主页 */
+  if (name === 'adv' && !document.getElementById('page-adv')) {
+    name = document.body.classList.contains('bedrock-mode') ? 'bedrock' : 'home';
   }
   /* 主页（1.4.11）：基岩版主题下「主页」就是基岩版主菜单。以前点侧栏「主页」会掉进
      深色的普通主页 —— 基岩版是全屏、没有标题栏的，从插件面板页一步走错就回不去，
@@ -324,7 +489,11 @@ function gotoPage(name, opts) {
   if (name !== 'bedrock-diag' && window.BEDROCK && typeof window.BEDROCK.diagLeave === 'function') window.BEDROCK.diagLeave();
   if (name === 'bedrock-diag' && window.BEDROCK && typeof window.BEDROCK.diag === 'function') window.BEDROCK.diag();
   if (name === 'instances') renderInstances();
+  if (name === 'home') { try { renderHomeVers(); } catch (_) {} }
   if (name === 'account') loadAccounts();
+  /* if (name === 'adv') —— 页面已删除，见上面的兜底 */
+  if (name === 'saves') advUnlock('saves_page');       /* 进度：打开存档页 */
+  if (name === 'diag' || name === 'bedrock-diag') advUnlock('diag_page');   /* 进度：打开诊断页 */
   if (name === 'diag') {
     fillDiagInstances();
     refreshDiagLauncher();
@@ -363,7 +532,15 @@ window.lmc.on('win:maximized', (on) => {
 
 /* ---------------- 启动日志 ---------------- */
 const logPanel = $('#logPanel');
+$('#logHead').addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  $('#logCard').classList.toggle('collapsed');
+});
+
 function appendLog(line, cls) {
+  const lastTx = document.getElementById('logLast');
+  /* 折叠状态下只露最后一条的纯文本（日志里可能带 <span>，直接塞进去会露标签） */
+  if (lastTx) lastTx.textContent = String(line || '').replace(/<[^>]*>/g, '').slice(0, 72);
   const d = el('div', cls || '', esc(line));
   logPanel.appendChild(d);
   while (logPanel.children.length > 500) logPanel.firstChild.remove();
@@ -460,6 +637,7 @@ window.lmc.on('launch:stage', (d) => {
   if (d.stage === 'running') {
     S.gameRunning = true;
     S.gameStopping = false;
+    advUnlock('launch_game');             /* 进度：游戏真跑起来了才算，光点「启动」不算 */
   } else if (d.stage === 'idle') {
     S.gameRunning = false;
   }
@@ -471,12 +649,41 @@ window.lmc.on('launch:exit', (d) => {
   resetLaunchState();
   /* 用户自己按的「关闭游戏」：正常收尾，不报异常、不跑崩溃诊断 */
   if (byUser) { toast('游戏已关闭'); return; }
+  /* 启动流程本身失败（Java 自动安装失败 / 参数拼错 / spawn 失败）：
+     以前这里什么都不做，用户只看到「打开又关上、没有诊断」，等于没有线索。 */
+  if (d.error) {
+    appendLog('[XLC] 启动失败：' + d.error, 't-warn');
+    document.querySelector('[data-page="diag"]').click();
+    const go = document.getElementById('diagGameOut');
+    if (go) {
+      go.innerHTML = '<div class="diag-verdict"><span class="pill" style="background:rgba(239,68,68,.16);color:#f87171">启动失败</span> ' +
+        esc(d.error) + '</div><div class="diag-rule-b">常见原因：Java 版本不够（26.x 需要 Java 25）、Java 路径失效、被杀毒软件拦截。' +
+        '可到「设置 → Java 运行时」装对应版本或手动指定路径。</div>';
+    }
+    toast('启动失败：' + d.error, 'error');
+    return;
+  }
   /* 启动前的完整性闸门拦下来的（缺库 / 半个 jar）：直接跳诊断页并自动补齐，
      不用等 Java 那句看不懂的报错 —— 这正是「一打开就闪退」最常见的真相。 */
   if (d.integrity && d.integrity.ok === false) {
     appendLog('[XLC] 实例文件不完整（' + (d.integrity.problems || []).length + ' 个），已转到诊断页自动补齐', 't-warn');
     jumpToDiagIntegrity(d.integrity.instance || S.launchVersion, d.integrity, true);
     toast('实例文件不完整，已转到「诊断」页自动补齐', 'warn');
+    return;
+  }
+  if (!d.diag || !d.diag.found) {
+    /* 游戏确实起了又退（code≠0），但内置规则没匹配到已知原因 —— 仍然要跳诊断页，
+       否则用户看到的就是「游戏自己关了，什么都没说」。至少把最近的游戏日志摆出来。 */
+    if (d.code !== 0) {
+      document.querySelector('[data-page="diag"]').click();
+      const box = document.getElementById('diagGameOut');
+      if (box) {
+        box.innerHTML = '<div class="diag-verdict"><span class="pill old_beta">异常退出</span> 退出码 ' + d.code +
+          '，内置规则未识别出原因。</div><div class="diag-rule-b">下面「游戏日志」里最后几十行通常就是答案（Java 版本、缺库、模组冲突）。</div>';
+      }
+      toast('游戏异常退出（代码 ' + d.code + '），已转到诊断页', 'warn');
+      try { if (typeof renderDiagLog === 'function') renderDiagLog(); } catch (_) {}
+    }
     return;
   }
   if (d.diag && d.diag.found) {
@@ -764,6 +971,47 @@ async function deleteInstance(id) {
   if (!$('#selVersion').value && S.installed.length) selectVersion(S.installed[0].id, true);
   return true;
 }
+/* ---------------- 主页：已安装版本（1.4.25） ----------------
+ * 主页只列「已经装好的」并直接启动；获取新版本仍然只在下载页，两边不重复。
+ */
+function renderHomeVers() {
+  const box = $('#homeVersList');
+  if (!box) return;
+  const list = (S.installed || []).slice();
+  if (!list.length) {
+    box.innerHTML = '<div class="empty-sm">还没装任何版本 —— 用下面的入口去下载一个</div>';
+    return;
+  }
+  box.innerHTML = '';
+  list.slice(0, 8).forEach(v => {
+    const row = el('div', 'hv-row');
+    const icon = (v.type && BLOCK_ICONS[v.type]) ? blockIconHtml(v.type) : blockIconHtml('release');
+    row.innerHTML = icon +
+      '<div class="hv-name">' + esc(v.id) + '</div>' +
+      '<div class="hv-meta">' + esc(v.loader || '原版') + (v.hasJar === false ? ' · 缺少 jar' : '') + '</div>' +
+      '<div class="hv-acts"></div>';
+    const acts = row.querySelector('.hv-acts');
+    const go = el('button', 'btn primary', '<svg class="ic sm"><use href="#i-play"/></svg> 启动');
+    go.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      try { selectVersion(v.id, true); } catch (_) {}
+      setTimeout(() => { try { $('#btnLaunch').click(); } catch (_) {} }, 40);
+    });
+    acts.appendChild(go);
+    row.addEventListener('click', (ev) => {
+      if (ev.target.closest('button')) return;
+      try { selectVersion(v.id, true); } catch (_) {}
+    });
+    box.appendChild(row);
+  });
+  if (list.length > 8) {
+    const more = el('div', 'empty-sm', '还有 ' + (list.length - 8) + ' 个 —— 去「实例管理」看全部');
+    box.appendChild(more);
+  }
+}
+$('#homeVersMore').addEventListener('click', () => gotoPage('instances'));
+$('#homeDlBanner').addEventListener('click', () => gotoPage('download'));
+
 $('#selVersion').addEventListener('change', () => {
   selectVersion($('#selVersion').value, true);  /* 记住选择 + 刷新存档下拉 */
   renderWorlds();                                /* 存档卡片跟随当前实例 */
@@ -849,6 +1097,7 @@ function fmtTime(ts) {
 async function scanDir() {
   const r = await window.lmc.scan();
   S.installed = r.versions || [];
+  try { renderHomeVers(); } catch (_) {}
   S.broken = r.broken || [];
   S.saves = r.saves || [];
   $('#curGameDir').textContent = r.gameDir;
@@ -1979,6 +2228,7 @@ window.lmc.on('install:done', async (d) => {
   installingNow = false;
   dlTaskFinish(!!d.ok, d.error || '', !!d.cancelled);
   if (d.ok) {
+    advUnlock('download_ver');            /* 进度：装好一个版本才算「取件成功」 */
     closeModal();
     await scanDir();
     if (d.versionId) selectVersion(d.versionId, true);
@@ -4577,8 +4827,14 @@ function applyRailOrder() {
   const all = Array.prototype.slice.call(rail.querySelectorAll('.rail-btn'));
   const builtin = all.filter(b => !railBtnIsPlugin(b));
   const pluginBtns = all.filter(railBtnIsPlugin);
-  /* 不在排序表里的（新版本新加的页面、老配置）统一排到最后，彼此保持原来的相对顺序 */
-  const rank = id => { const i = rankList.indexOf(id); return i < 0 ? 1e6 : i; };
+  /* 不在排序表里的（新版本新加的页面、老配置）按**内置顺序**落位 ——
+     以前一律排到最后，加一个「成就」页就跑到「设置」下面去了，看着像被丢在角落。
+     老配置里的每一项都在 rankList 里，这里只影响新版本新加的页面。 */
+  const rank = id => {
+    let i = rankList.indexOf(id);
+    if (i < 0) i = RAIL_DEFAULT_ORDER.indexOf(id);
+    return i < 0 ? 1e6 : i;
+  };
   builtin
     .map((b, i) => ({ b, i }))
     .sort((a, c) => (rank(a.b.dataset.page) - rank(c.b.dataset.page)) || (a.i - c.i))
@@ -4699,10 +4955,29 @@ function applyStartPage() {
 }
 
 /* 应用个性化外观：主题色 / 背景图（实时生效，不落盘） */
+/* 液态玻璃开关（设置 → 个性化）：事件委托挂一次，按钮是静态 DOM */
+document.addEventListener('click', async (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('#btnLiquid') : null;
+  if (!b || !S.config) return;
+  const next = !S.config.liquidGlass;
+  S.config.liquidGlass = next;
+  try { applyPersonalize(); } catch (_) {}
+  try { S.config = await window.lmc.saveConfig({ liquidGlass: next }); } catch (_) {}
+  if (typeof toast === 'function') toast(next ? '已开启液态玻璃' : '已关闭液态玻璃');
+});
+
 function applyPersonalize() {
   const cfg = S.config, root = document.documentElement, body = document.body;
   /* 界面主题：dark=默认深色（现状）；light=浅色模式；bedrock=仿基岩版主菜单（1.2.9） */
   const theme = cfg.theme === 'light' ? 'light' : (cfg.theme === 'bedrock' ? 'bedrock' : 'dark');
+  /* 进度「换了个世界」：启动完毕之后，从别的主题切到基岩版才算一次主动切换。
+     初次加载（ADV.booted=false）不触发 —— 否则把主题设成基岩版的用户每次开机都被恭喜一遍。 */
+  try {
+    if (ADV.booted && theme === 'bedrock' && ADV.lastTheme && ADV.lastTheme !== 'bedrock') advUnlock('theme_bedrock');
+    /* 进度「天亮了」同理：浅色模式用户开着启动器就算拿到了（幂等，只第一次会弹） */
+    if (ADV.booted && theme === 'light') advUnlock('theme_light');
+    ADV.lastTheme = theme;
+  } catch (_) {}
   /* 是否走浅色配色：由界面主题决定 */
   const lightBg = theme === 'light';
   /* 强调色：默认色也走同一套推导 —— 以前「没自定义」和「自定义」是两条路径，
@@ -4751,6 +5026,17 @@ function applyPersonalize() {
     expBtn.classList.toggle('primary', !on);
     expBtn.classList.toggle('ghost', on);
   }
+  /* 液态玻璃：独立开关（与主题正交），由 XLC_LIQUID 控制 body.liquid 与插件搬移 */
+  try {
+    if (window.XLC_LIQUID) window.XLC_LIQUID.apply(!!cfg.liquidGlass);
+    const lb = $('#btnLiquid');
+    if (lb) {
+      const tx = lb.querySelector('span');
+      if (tx) tx.textContent = cfg.liquidGlass ? '已开启 · 点击关闭' : '点击开启';
+      lb.classList.toggle('primary', !!cfg.liquidGlass);
+      lb.classList.toggle('ghost', !cfg.liquidGlass);
+    }
+  } catch (_) {}
   /* 侧边栏位置一并应用（不依赖上面的颜色逻辑，放在末尾保证 body 类最终一致） */
   applyRailPosition();
   /* 侧边栏按钮顺序 / 显隐 + 启动页选项：都跟着配置重画一遍（新增 / 删除插件页后顺序也不会乱） */
@@ -4841,6 +5127,9 @@ function setupPersonalize() {
       if ($('#page-bedrock') && $('#page-bedrock').classList.contains('active')) gotoPage('home');
       toast('已关闭基岩版主题，回到深色模式');
     } else {
+      /* 第一次切到基岩版：先把脚本拉下来再摆主菜单（此后就是全局常驻） */
+      await ensureBedrockScript();
+      if (window.bdBoot) window.bdBoot();
       if ($('#page-bedrock')) gotoPage('bedrock');
       toast('已开启基岩版主题（实验性）');
     }
@@ -4954,6 +5243,7 @@ function mpRenderState(s) {
       mpSetStatus('房间已就绪 ✓', '把房间码发给朋友即可。你继续在游戏里玩，朋友加入后会直接出现在你的世界中。');
       $('#mpCodeBig').textContent = s.room; $('#mpCodeRow').style.display = '';
       mpPublishRoomMods(s.room);
+      advUnlock('mp_room');                    /* 进度「一起玩」：房间真的建起来了 */
       break;
     case 'guest-connecting':
       mpSetStatus('正在加入房间 …', '与房主建立 P2P 连接中，若网络受限可能需要较长时间。');
@@ -4966,6 +5256,7 @@ function mpRenderState(s) {
     case 'guest-ok':
       mpSetStatus('已加入房间 ✓', '打开游戏 → 多人游戏，服务器列表会出现「陶瓦联机大厅」，双击进入；也可在「直接连接」里输入下方地址。');
       $('#mpUrlBig').textContent = s.url; $('#mpUrlRow').style.display = '';
+      advUnlock('mp_room');                    /* 进度「一起玩」：进到别人房间里也算 */
       break;
     case 'exception':
       mpSetStatus('联机出现异常（错误码 ' + s.type + '）', '点「中断联机」后重试；若反复失败，可能是双方网络均无法 P2P 打洞。');
@@ -5779,7 +6070,9 @@ async function renderPlugins(force) {
         '</div>' +
       '</div>' +
       /* 内置插件是启动器自带功能，卡片下方只写清「不能删」——社区插件那一行才是删除入口 */
-      '<div class="plg-foot"><span class="plg-note">内置插件 · 随启动器一起发布，只能启用或停用</span></div>' +
+      /* 内置插件底部原来每张卡都印一遍「随启动器一起发布，只能启用或停用」，
+         四张卡重复四遍纯噪音 —— 收进标题的 title 里，卡片本身不再占一行。 */
+      '' +
       '</div>';
   }).join('');
   /* 社区插件（拓展插件）：信息全部来自它自己的 plugin.json，界面这边不写死任何一份 */
@@ -5823,6 +6116,7 @@ async function renderPlugins(force) {
     } catch (e) { toast('操作失败：' + e.message, 'error'); return; }
     const def = PLUGIN_DEFS.find(x => x.id === id) || PLG.third.find(x => x.id === id);
     toast('插件「' + (def ? def.name : id) + '」已' + (now ? '启用' : '停用'), now ? 'ok' : 'warn');
+    if (now) advUnlock('plugin_on');                 /* 进度：启用一个启动器插件才算 */
     /* 停用的插件若正被打开 → 自动退回列表 */
     if (!now && PLG.pane === id) closePlugin();
     if (id === 'gamepad') gpApply();   /* 手柄插件：启用/停用立刻生效，不用重启 */
@@ -7586,6 +7880,20 @@ const DOUYIN_FEEDBACK_URL = 'https://www.douyin.com/user/MS4wLjABAAAApHbKyyDdYyz
   });
 })();
 /* 渲染检测结果（info=null 表示清空） */
+/* 从检测结果里挑「这台机器该下哪个包」：
+ *   便携版 → 免安装的 portable exe（下完能原地替换掉当前程序文件）；
+ *   安装版 → setup.exe（走安装向导，程序目录在 Program Files 时也能装）。
+ * 清单里 kind 字段缺失就按文件名猜；两类都没有时只在「只有一种 exe」时兜底，
+ * 免得拿安装版去覆盖便携版文件（会把便携目录变成半个安装版）。 */
+function pickUpdateDownload(info) {
+  const list = (info && info.downloads) || [];
+  const exe = list.filter(d => /\.exe$/i.test(String(d.name || '')));
+  if (!exe.length) return null;
+  const portable = !!(S.config && S.config.portableMode);
+  const want = portable ? /portable|便携/i : /setup|install|安装/i;
+  return exe.find(d => want.test(String(d.kind || '')) || want.test(String(d.name || ''))) ||
+    (exe.length === 1 ? exe[0] : null);
+}
 function renderUpdateResult(info) {
   const box = $('#updResult');
   if (!box) return;
@@ -7618,14 +7926,21 @@ function renderUpdateResult(info) {
     return;
   }
   setUpdState('new', '发现新版本 ' + info.latest);
+  const dl = pickUpdateDownload(info);
   let html = '<div class="upd-box new"><b>发现新版本 ' + esc(info.latest) + '（当前 ' + esc(info.current) + '）</b>' +
-    '<p>请前往官网下载页下载新版本，装好后启动器就是新版了。</p>';
+    '<p>' + (dl ? '直接在这里下载更新包，下完就能一键更新，不用去官网。' : '这个版本没有可自动下载的安装包，请前往官网下载页。') + '</p>';
   if (info.notes) html += '<div class="upd-notes">' + esc(info.notes) + '</div>';
   html += '<div class="btn-row" style="margin-top:12px">' +
-    '<button class="btn primary" id="btnUpdGoPage"><svg class="ic sm"><use href="#i-external"/></svg> 前往官网下载页</button>' +
+    (dl ? '<button class="btn primary" id="btnUpdDl"><svg class="ic sm"><use href="#i-download"/></svg> ' +
+      (S.config && S.config.portableMode ? '下载更新包' : '下载安装包') +
+      (dl.size ? ' <span class="upd-dl-size">' + esc(dl.size) + '</span>' : '') + '</button>' : '') +
+    '<button class="btn' + (dl ? ' ghost' : ' primary') + '" id="btnUpdGoPage"><svg class="ic sm"><use href="#i-external"/></svg> 前往官网下载页</button>' +
     '<button class="btn ghost" id="btnUpdIgnore">' +
-    '<svg class="ic sm"><use href="#i-x"/></svg> 跳过此版本</button></div></div>';
+    '<svg class="ic sm"><use href="#i-x"/></svg> 跳过此版本</button></div>' +
+    '<div id="updDlBox"></div></div>';
   box.innerHTML = html;
+  const db = $('#btnUpdDl');
+  if (db) db.addEventListener('click', () => startUpdateDownload(dl));
   const go = $('#btnUpdGoPage');
   if (go) go.addEventListener('click', () => {
     const u = (S.config && S.config.downloadPageUrl) || 'https://xlc-ce-launcher.app.workbuddy.host/download.html?sharecode=FTJRRJTHES';
@@ -7729,7 +8044,9 @@ function renderUpdateDownloaded(r, host, opts) {
     });
     return;
   }
-  const portable = !!(S.config && S.config.portableMode);
+  /* 能不能「原地替换并重启」看**下到的这个包**是不是免安装便携版，
+     而不是看当前跑的什么模式：便携版用户也可能被迫下到 setup（清单没给 portable） */
+  const portable = /portable/i.test(String(r.name || ''));
   box.innerHTML = head +
     '<div class="btn-row" style="margin-top:10px">' +
     '<button class="btn primary" id="btnUpdRun"><svg class="ic sm"><use href="#i-play"/></svg> 运行安装包</button>' +
@@ -7748,6 +8065,7 @@ function renderUpdateDownloaded(r, host, opts) {
   if (sb) sb.addEventListener('click', async () => {
     const rr = await window.lmc.updateSelfReplace({ path: r.path, sha256: r.sha256 || '' });
     if (!rr.ok) { toast('自动更新失败：' + rr.error, 'error'); return; }
+    advUnlock('upd_swap');                   /* 进度「自我进化」：真的替换了当前 exe 才算 */
     setUpdState('busy', '正在重启并更新…');
     toast('即将关闭启动器替换为新版本，请稍候…');
     setTimeout(() => window.lmc.updateQuit(), 1500);
@@ -7794,6 +8112,9 @@ function applyUpdateInfo(info) {
   renderUpdateResult(info);
   renderUpdateHistory(info);
 }
+/* 自测用：从外部塞一份检测结果，走真实的下载 / 取消 / 安装那条链路
+   （更新源锁定之后，线上只在真出新版时才有 hasUpdate，脚本没法自己造） */
+window.applyUpdateInfoForTest = applyUpdateInfo;
 async function checkUpdateNow(silent) {
   if (UPD_CHECK_OFF) return null;
   if (UPD.busy) { toast('下载进行中，请稍后再检测', 'warn'); return null; }
@@ -7819,6 +8140,8 @@ async function refreshUpdatePane() {
 window.lmc.on('update:available', (info) => {
   if (UPD_CHECK_OFF) return;
   if (!info || !info.hasUpdate) return;
+  /* 基岩模式下由 bedrock.js 弹游戏里那种对话框，这里别再补一条普通 toast */
+  if (document.body.classList.contains('bedrock-mode')) return;
   applyUpdateInfo(info);
   toast('发现新版本 ' + info.latest + '，可在「设置 → 版本更新」里更新', 'warn');
 });
@@ -7941,6 +8264,35 @@ function showNoAccountGuide() {
   });
   return true;
 }
+/* 「感谢你的下载，上帝」—— 只在新安装的第一次启动出现（1.4.19）。
+   判定放在主进程：配置文件原本不存在时才写 firstLaunchThanks='pending'，
+   老用户升级上来配置默认是 done，不会凭空冒出来。 */
+function showThanksGuide(onOk) {
+  const box = $('#modalBox');
+  if (!box) return false;
+  box.classList.remove('cl-wide');
+  const ver = (S.config && S.config.appVersion) || '';
+  box.innerHTML =
+    '<div class="cl-head">' +
+      '<div class="cl-badge cl-badge-hello"><svg class="ic"><use href="#i-star"/></svg></div>' +
+      '<div class="cl-head-tx"><h3>感谢你的下载，上帝</h3>' +
+      '<p><span class="cl-tag">首次启动</span>' +
+        (ver ? '<span class="cl-ver">XLC CE Launcher ' + esc(ver) + '</span>' : '') +
+      '</p></div>' +
+    '</div>' +
+    '<div class="cl-hello">' +
+      '<p>启动器已经准备好了 —— 账户、版本、Mod、光影、联机，还有四个内置插件，都在里面。</p>' +
+      '<p class="dim">第一次用：去「账户」页起个名字就能进游戏；想换一身外观，在「设置 → 实验性功能」里打开基岩版界面。</p>' +
+    '</div>' +
+    '<div class="cl-foot"><button class="btn primary" id="btnThanksOk">开始</button></div>';
+  openModal(false);   /* 欢迎提示：点空白不关闭，点「开始」才继续 */
+  const ok = $('#btnThanksOk');
+  if (ok) ok.addEventListener('click', () => {
+    closeModal();
+    if (typeof onOk === 'function') onOk();
+  });
+  return true;
+}
 /* 启动引导：公告（若有）→ 账户引导（若无账户） */
 async function bootGuideChain() {
   const nextStep = async () => {
@@ -7949,14 +8301,45 @@ async function bootGuideChain() {
     accGuideShown = true;
     showNoAccountGuide();
   };
-  let d = null;
-  try { d = await window.lmc.updateChangelog(); } catch (_) { d = null; }
-  if (d && d.ok && d.unseen && renderChangelog(d, nextStep)) {
-    try { await window.lmc.updateSeen(); } catch (_) {}
-    return;                                    /* 「知道了」→ nextStep */
+  const announcementThenAccount = async () => {
+    let d = null;
+    try { d = await window.lmc.updateChangelog(); } catch (_) { d = null; }
+    if (d && d.ok && d.unseen && renderChangelog(d, nextStep)) {
+      try { await window.lmc.updateSeen(); } catch (_) {}
+      return;                                  /* 「知道了」→ nextStep */
+    }
+    await nextStep();
+  };
+  /* 新装第一次：先道谢，道完直接进账户引导（新用户看「本版更新公告」没有意义，跳过） */
+  if (S.config && S.config.firstLaunchThanks === 'pending') {
+    showThanksGuide(async () => {
+      try { S.config = await window.lmc.saveConfig({ firstLaunchThanks: 'done' }); } catch (_) {}
+      try { await window.lmc.updateSeen(); } catch (_) {}
+      nextStep();
+    });
+    return;
   }
-  await nextStep();
+  await announcementThenAccount();
 }
+
+/* ---------------- 基岩版脚本按需加载（1.4.18） ----------------
+   bedrock.js 有 200KB：深色 / 浅色模式一次都用不到，却要在启动时跟着解析一遍。
+   现在改成「第一次真要用它」才拉（主题是基岩版 / 用户点开基岩版主菜单），
+   加载后与写在 index.html 里完全等价（普通全局脚本，共享同一份全局作用域）。 */
+let bdScriptPromise = null;
+function ensureBedrockScript() {
+  if (window.bdBoot || window.BEDROCK) return Promise.resolve(true);
+  if (bdScriptPromise) return bdScriptPromise;
+  bdScriptPromise = new Promise((resolve) => {
+    const el = document.createElement('script');
+    el.src = 'bedrock.js';
+    el.onload = () => { if (window.__btMark) window.__btMark('bedrock-loaded'); resolve(true); };
+    el.onerror = () => { bdScriptPromise = null; resolve(false); };
+    document.head.appendChild(el);
+  });
+  return bdScriptPromise;
+}
+window.ensureBedrockScript = ensureBedrockScript;
 
 /* ---------------- 初始化 ---------------- */
 /* 启动遮罩：主窗口已显示但数据还在拉，用进度条 + 文案告诉用户「正在启动」，拉完淡出 */
@@ -7967,24 +8350,63 @@ function bootStep(pct, tip) {
   if (t && tip) t.textContent = tip;
 }
 function bootDone() {
+  /* 启动流程算走完了：此后切换主题才算「用户主动换」，不会把初始主题当成一次切换（进度用） */
+  ADV.booted = true;
   const m = document.getElementById('bootMask');
-  if (!m) return;
+  if (!m) {
+    advAfterBoot();
+    return;
+  }
   bootStep(100, '已就绪');
   setTimeout(() => {
     m.classList.add('hide');
+    if (window.__btMark) window.__btMark('boot-mask-hide');
+    if (window.__btFlush) window.__btFlush();
     setTimeout(() => { try { m.remove(); } catch (_) {} }, 400);
+    advAfterBoot();
   }, 160);
 }
+/* 遮罩撤掉之后再弹「初次见面」：别让进度提示跟启动遮罩抢同一瞬间 */
+function advAfterBoot() {
+  setTimeout(async () => {
+    try { await advUnlock('first_boot'); } catch (_) {}
+    /* 同时把「以前就做过」的那几项静默补上（不弹）——
+       老用户升级上来不该连看五个弹窗，但进度表里该亮的要亮，
+       不然「进度 1 / 5」会一直卡在 1，看着像坏了 */
+    try { await advCatchUp(); } catch (_) {}
+  }, 1100);
+}
+/* 静默补齐：只补「从配置能判断出确实做过」的项。
+   判断不出来的（打开过设置、跑过游戏）就不猜 —— 宁可显示未解锁，也不假装它发生过。 */
+async function advCatchUp() {
+  const cfg = S.config || {};
+  const add = [];
+  if (cfg.theme === 'bedrock' && !advHas('theme_bedrock')) add.push('theme_bedrock');
+  if (Array.isArray(S.installed) && S.installed.length && !advHas('download_ver')) add.push('download_ver');
+  if (!add.length) return;
+  const list = (Array.isArray(cfg.advs) ? cfg.advs : []).slice();
+  add.forEach((id) => { if (list.indexOf(id) < 0) list.push(id); });
+  S.config.advs = list;
+  try { S.config = await window.lmc.saveConfig({ advs: list }); } catch (_) {}
+}
 (async function init() {
-  /* 预取背景图（启动时先加载自定义背景，不阻塞主流程） */
-  const bgRes = await window.lmc.getBg();
-  personalBgData = bgRes && bgRes.ok ? bgRes.dataUrl : '';
+  if (window.__btMark) window.__btMark('renderer-init');
+  /* 自定义背景图不再挡在首屏前面（1.4.18）：一张 4K 图要读盘 + base64，慢的时候就是半秒起步。
+     先用配置里已知的状态把首屏画出来，图片到了再补上（背景换图不影响任何交互）。 */
+  const bgPromise = window.lmc.getBg().then((r) => {
+    personalBgData = r && r.ok ? r.dataUrl : '';
+    if (window.__btMark) window.__btMark('bg-ready');
+    if (personalBgData) { try { applyPersonalize(); } catch (_) {} }
+    return personalBgData;
+  }).catch(() => '');
   setupPersonalize();
   bootStep(28, '正在载入设置…');
   await loadConfigUI();
+  if (window.__btMark) window.__btMark('config-ui-ready');
   /* 启动页（个性化里设置的「打开后进入哪一页」）：配置就绪后立刻切过去，遮罩还没撤、用户看不到跳转过程 */
   applyStartPage();
-  /* 基岩版主题：主菜单按钮 / 音效池就绪（非基岩版主题时它只做一次空转，不占资源） */
+  /* 基岩版主题：真的用基岩版界面时才去拉 bedrock.js，再挂主菜单（1.4.18） */
+  if (S.config.theme === 'bedrock') await ensureBedrockScript();
   if (window.bdBoot) window.bdBoot();
   loadHeroHead();   /* 主页头像：当前账户的离线皮肤（不阻塞启动） */
   appendLog('Xero Lite Craft Launcher ' + (S.config.appVersion || '') + ' 已就绪', 't-dim');
@@ -8001,14 +8423,34 @@ function bootDone() {
   }
   updateDlHead(dlCat);
   bootStep(100, '已就绪');
-  /* 首屏就绪立即撤遮罩；扫描游戏目录 / 检测 Java / 加载版本清单全部移到后台并行，
-     不再阻塞首屏 —— scanDir 完成后会自己刷新主页（含版本下拉框）。 */
-  requestAnimationFrame(() => requestAnimationFrame(() => bootDone()));
-  scanDir().catch(() => {});
-  detectJavaUI();
-  loadManifest();
-  frSignalStart(); // 好友联机信令轮询：随时接收邀请/同意/拒绝/房间码（不局限于好友页）
-  renderPlugins(true).catch(() => {});
+  if (window.__btMark) window.__btMark('first-paint-ready');
+  void bgPromise;
+  /* 首屏就绪 → 撤遮罩。
+     1.4.18 起「扫描目录 / 检测 Java / 拉清单 / 渲染插件」不再和首帧抢时间：
+     这几个是**同步耗时在渲染层的**（拉回来还要重建一大片 DOM），
+     以前它们在 init 末尾直接开跑，把首帧硬生生推后 400~500ms，遮罩跟着多挂半秒。
+     现在先让遮罩开始淡出（第一步就是提交一帧），等 80ms 再开跑这些后台活。 */
+  const kickBackground = () => {
+    scanDir().catch(() => {});
+    detectJavaUI();
+    loadManifest();
+    frSignalStart();  // 好友联机信令轮询：随时接收邀请/同意/拒绝/房间码（不局限于好友页）
+    renderPlugins(true).catch(() => {});
+  };
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      bootDone();
+      setTimeout(kickBackground, 80);
+    });
+  });
   /* 启动引导链：先弹更新公告（本版本首次），「知道了」后无账户再弹账户引导 → 跳创建界面 */
   setTimeout(() => { bootGuideChain(); }, 700);
 })();
+
+/* 1.5.0 · 小C 的「打开某某页」：主进程发 xiaoc:goto → 这里真的切页。
+   放在文件末尾，等所有页面与 gotoPage 都就绪再挂监听。 */
+try {
+  lmc.on("xiaoc:goto", function (p) {
+    try { gotoPage(String(p || "home")); } catch (_) {}
+  });
+} catch (_) {}

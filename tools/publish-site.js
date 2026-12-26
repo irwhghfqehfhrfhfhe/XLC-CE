@@ -8,7 +8,8 @@
  *
  * 做的事：
  *   1. 校验 dist/XLC-CE-Launcher-<ver>-portable.exe 存在
- *   2. 拷贝到 <site>/downloads/，删掉旧版本的 exe（避免每次部署几百 MB）
+ *   2. 拷贝到 <site>/downloads/（有 setup.exe 一并拷，作为独立的「安装版」选项），
+ *      删掉旧版本的产物（避免每次部署几百 MB）
  *   3. 计算 size / sha256，重写 <site>/release.json（保留 history 里其它版本，替换/插入当前版本）
  *
  * release.json 是启动器内置更新源的唯一数据源（newest first），history 同时驱动官网更新日志页。
@@ -36,9 +37,18 @@ if (!fs.existsSync(distExe)) {
 const dlDir = path.join(site, 'downloads');
 fs.mkdirSync(dlDir, { recursive: true });
 
-/* 清理旧版本 exe：官网只保留当前这一份（其它版本靠 history 记录，不再占空间） */
+/* 安装版（NSIS）：和便携版并列作为一个独立选项；没有打包就跳过，不报错 */
+const setupSrc = path.join(root, 'dist', 'XLC-CE-Launcher-' + ver + '-setup.exe');
+const hasSetup = fs.existsSync(setupSrc);
+
+/* 清理旧版本产物：官网只保留当前这一版（其它版本靠 history 记录，不再占空间） */
+const keep = new Set([
+  'XLC-CE-Launcher-' + ver + '-portable.exe',
+  'XLC-CE-Launcher-' + ver + '-setup.exe',
+  'XLC-CE-Launcher-' + ver + '-green.zip'
+]);
 for (const f of fs.readdirSync(dlDir)) {
-  if (/^XLC-CE-Launcher-.*\.(exe|zip)$/i.test(f) && f !== 'XLC-CE-Launcher-' + ver + '-portable.exe') {
+  if (/^XLC-CE-Launcher-.*\.(exe|zip)$/i.test(f) && !keep.has(f)) {
     fs.rmSync(path.join(dlDir, f), { force: true });
     console.log('删除旧产物: downloads/' + f);
   }
@@ -49,6 +59,14 @@ fs.copyFileSync(distExe, destExe);
 const buf = fs.readFileSync(destExe);
 const size = buf.length;
 const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+
+let setupInfo = null;
+if (hasSetup) {
+  const destSetup = path.join(dlDir, 'XLC-CE-Launcher-' + ver + '-setup.exe');
+  fs.copyFileSync(setupSrc, destSetup);
+  const sbuf = fs.readFileSync(destSetup);
+  setupInfo = { size: sbuf.length, sha256: crypto.createHash('sha256').update(sbuf).digest('hex') };
+}
 
 /* zip 绿色版默认不上传（110 MB 会让每次部署变慢、也容易中途失败），需要时加 --with-zip */
 const wantZip = argv.includes('--with-zip');
@@ -97,7 +115,13 @@ const out = {
       kind: 'portable',
       sha256
     }
-  ].concat(zipInfo ? [{
+  ].concat(setupInfo ? [{
+    name: 'XLC-CE-Launcher-' + ver + '-setup.exe',
+    url: 'downloads/XLC-CE-Launcher-' + ver + '-setup.exe',
+    size: setupInfo.size,
+    kind: 'installer',
+    sha256: setupInfo.sha256
+  }] : []).concat(zipInfo ? [{
     name: 'XLC-CE-Launcher-' + ver + '-green.zip',
     url: 'downloads/XLC-CE-Launcher-' + ver + '-green.zip',
     size: zipInfo.size,
@@ -111,6 +135,7 @@ fs.writeFileSync(relFile, JSON.stringify(out, null, 2) + '\n', 'utf8');
 
 console.log('版本      : ' + ver);
 console.log('便携版    : ' + (size / 1048576).toFixed(1) + ' MB  sha256 ' + sha256.slice(0, 16) + '…');
+if (setupInfo) console.log('安装版    : ' + (setupInfo.size / 1048576).toFixed(1) + ' MB  sha256 ' + setupInfo.sha256.slice(0, 16) + '…');
 if (zipInfo) console.log('绿色版    : ' + (zipInfo.size / 1048576).toFixed(1) + ' MB  sha256 ' + zipInfo.sha256.slice(0, 16) + '…');
 console.log('release   : ' + relFile);
 console.log('history   : ' + history.map(h => h.version).join(' > '));

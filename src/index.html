@@ -4,14 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: file:; media-src 'self' file: data: blob:; frame-src 'self';">
+<script src="boot-timing.js"></script>
 <title>Xero Lite Craft Launcher 1.0</title>
 <!-- 启动遮罩样式：必须放第一个，且只含遮罩必需规则（<1KB），保证双击后立刻有画面 -->
 <link rel="stylesheet" href="boot.css">
 <link rel="stylesheet" href="styles.css">
 <!-- PCL 风格版本页（下载游戏 → 版本卡片 + 内联安装面板） -->
 <link rel="stylesheet" href="pcl-versions.css">
+<link rel="stylesheet" href="liquid.css">
 </head>
 <body>
+
+<!-- ===== 液态玻璃：实时流动背景（设置 → 个性化 → 液态玻璃 打开时显示） ===== -->
+<div id="liquidBg" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
 
 <!-- ===== SVG 图标库（Lucide 风格线性图标） ===== -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -131,6 +136,7 @@
       <button class="rail-btn" data-page="friends" title="好友"><svg class="ic"><use href="#i-user-plus"/></svg></button>
       <button class="rail-btn" data-page="mp" title="联机"><svg class="ic"><use href="#i-users"/></svg></button>
       <button class="rail-btn" data-page="diag" title="诊断"><svg class="ic"><use href="#i-pulse"/></svg></button>
+      <!-- 1.4.23：成就页（进度总览；只存本机配置，不联网、不计分） -->
       <button class="rail-btn" data-page="import" title="导入"><svg class="ic"><use href="#i-import"/></svg></button>
       <button class="rail-btn" data-page="settings" title="设置"><svg class="ic"><use href="#i-settings"/></svg></button>
     </nav>
@@ -143,69 +149,89 @@
 
       <!-- ===== 主页 ===== -->
       <section class="page active" id="page-home">
-        <!-- 主页顶部的「快照版」提示条：1.1-rc1 曾移除，1.2-snapshot1 起恢复（只在快照/预发布版显示） -->
         <div class="snap-tip" id="snapTip" style="display:none">
           <svg class="ic sm"><use href="#i-warn"/></svg>
           <span>当前是<b>快照版</b>：可能包含未稳定的改动，出现严重 BUG 属于预期情况。遇到重大问题请前往<a class="snap-link" id="snapTipDy" href="javascript:void(0)" title="在浏览器中打开抖音主页反馈群"><span class="ul">抖音主页</span>反馈群</a>反馈，附上「诊断」页导出的日志能更快定位。</span>
         </div>
-        <div class="hero">
-          <div class="hero-left">
-            <div class="hero-id">
-              <div class="hero-head-wrap" id="heroHeadWrap" title="当前皮肤头像">
-                <canvas class="hero-head" id="heroHead" width="120" height="120"></canvas>
-              </div>
-              <div class="hero-id-tx">
-                <h1>准备好开始冒险了吗，<span id="heroName">Steve</span>？</h1>
-                <p class="hero-sub">当前版本 <b id="heroVer">—</b> · 离线模式 · <span id="heroState">就绪</span></p>
-              </div>
-            </div>
-            <p class="hero-credit">致谢 <a href="javascript:void(0)" id="creditSsb" title="前往 抖音 @社会边Studio 主页">社会边Studio</a></p>
-          </div>
-          <div class="hero-actions">
-            <button class="play-fab" id="btnLaunch" title="启动游戏">
-              <svg class="ic"><use href="#i-play"/></svg>
-            </button>
-          </div>
-        </div>
 
-        <div class="select-row card-row">
-          <div class="field">
-            <span class="field-lab">游戏版本<a href="javascript:void(0)" class="lab-link" id="btnManageInst" title="实例管理：启动 / 重命名 / 删除 / 查看依赖">管理实例</a></span>
+        <!-- 1.4.25：主页整体重排。左侧「玩」—— 启动 + 已安装版本；右侧「配」—— 本次启动 / 存档 / 最近。 -->
+        <div class="home-top">
+          <div class="ht-id">
+            <div class="hero-head-wrap" id="heroHeadWrap" title="当前皮肤头像">
+              <canvas class="hero-head" id="heroHead" width="120" height="120"></canvas>
+            </div>
+            <div class="ht-tx">
+              <div class="ht-name" id="heroName">Steve</div>
+              <div class="ht-sub"><b id="heroVer">—</b><i>·</i><span id="heroState">就绪</span></div>
+            </div>
+          </div>
+          <div class="ht-pick">
             <div class="vsel" id="vsel">
               <select id="selVersion" style="display:none" tabindex="-1" aria-hidden="true"></select>
               <button type="button" class="vsel-btn" id="vselBtn">—</button>
               <div class="vsel-panel" id="vselPanel"></div>
             </div>
           </div>
-          <label class="field">
-            <span>存档（可选）</span>
-            <select id="selWorld"><option value="">不指定 · 进入游戏后选择</option></select>
-          </label>
-          <label class="field">
-            <span>玩家名</span>
-            <input type="text" id="inpName" maxlength="16" placeholder="Steve">
-          </label>
+          <button class="play-btn" id="btnLaunch" title="启动游戏">
+            <svg class="ic"><use href="#i-play"/></svg><span>启动</span>
+          </button>
         </div>
 
-        <div class="home-grid">
-          <div class="card log-card">
-            <div class="card-head"><h3><svg class="ic sm"><use href="#i-box"/></svg> 启动日志</h3>
-              <button class="ghost-btn" id="btnClearLog">清空</button></div>
-            <div class="terminal" id="logPanel"><div class="t-dim">等待操作…</div></div>
+        <div class="home-cols">
+          <div class="home-main">
+            <div class="card home-vers">
+              <div class="card-head">
+                <h3>已安装版本</h3>
+                <div class="card-head-acts">
+                  <button class="ghost-btn" id="homeVersMore">全部实例</button>
+                  <button class="ghost-btn" id="btnManageInst" title="实例管理：启动 / 重命名 / 删除 / 查看依赖">管理</button>
+                </div>
+              </div>
+              <div class="home-vers-list" id="homeVersList"></div>
+              <button type="button" class="home-dl" id="homeDlBanner">
+                <span class="home-dl-ic"><svg class="ic"><use href="#i-download"/></svg></span>
+                <span class="home-dl-tx"><b>下载更多版本</b><i>正式版 / 快照 / 加载器 · 官方与 BMCLAPI 源</i></span>
+                <span class="home-dl-go">→</span>
+              </button>
+            </div>
+
+            <div class="card log-card collapsed" id="logCard">
+              <div class="card-head log-head" id="logHead">
+                <h3>启动日志</h3>
+                <span class="log-last" id="logLast">等待操作…</span>
+                <button class="ghost-btn" id="btnClearLog">清空</button>
+              </div>
+              <div class="terminal" id="logPanel"><div class="t-dim">等待操作…</div></div>
+            </div>
           </div>
-          <div class="stack">
-            <div class="card">
-              <div class="card-head"><h3><svg class="ic sm"><use href="#i-globe"/></svg> 我的存档</h3>
+
+          <div class="home-side">
+            <div class="card side-card">
+              <div class="card-head"><h3>本次启动</h3></div>
+              <label class="side-field"><span>存档</span>
+                <select id="selWorld"><option value="">不指定 · 进入游戏后选择</option></select>
+              </label>
+              <label class="side-field"><span>玩家名</span>
+                <input type="text" id="inpName" maxlength="16" placeholder="Steve">
+              </label>
+            </div>
+
+            <div class="card side-card">
+              <div class="card-head"><h3>我的存档</h3>
                 <div class="card-head-acts">
                   <button class="ghost-btn" id="btnSaveHub" title="存档管理（预览 / 删除）"><svg class="ic sm"><use href="#i-dots-v"/></svg></button>
                   <button class="ghost-btn" id="btnRescan" title="重新扫描存档"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
-                </div></div>
+                </div>
+              </div>
               <div id="worldList" class="mini-list"></div>
             </div>
-            <div class="card">
-              <div class="card-head"><h3><svg class="ic sm"><use href="#i-clock"/></svg> 最近游玩</h3></div>
+
+            <div class="card side-card">
+              <div class="card-head"><h3>最近游玩</h3></div>
               <div id="playList" class="mini-list"><div class="empty-sm">暂无记录</div></div>
             </div>
+
+            <p class="credit-line">致谢 <a href="javascript:void(0)" id="creditSsb" title="前往 抖音 @社会边Studio 主页">社会边Studio</a></p>
           </div>
         </div>
       </section>
@@ -287,6 +313,9 @@
                角标点一下 ＝ 弹出实例列表就地换版本；进度条只在有任务时出现，
                点它直接进基岩版下载页。两者都压在底栏（.bd-foot）上面。 -->
           <div class="bd-bl" id="bdBl">
+            <!-- 1.4.23：成就入口（最上面那颗）。跟普通界面侧栏「成就」是同一份记录，
+                 点开是基岩版满屏弹层，不跳回深色页面。计数由 bedrock.js 的 paintAdv 刷。 -->
+            
             <button type="button" class="bd-inst" id="bdInst" data-sfx="click" title="当前实例 · 点一下换版本">
               <svg class="ic sm"><use href="#i-box"/></svg>
               <span id="bdInstName">未安装</span>
@@ -500,6 +529,8 @@
           <div><h2>工具箱</h2><p>MC 实用网站资源集合 · 点击卡片用系统浏览器打开</p></div>
         </div>
         <div id="toolsWrap"><div class="empty-sm">加载中…</div></div>
+        <!-- 液态玻璃下：插件（原插件页）并入工具箱 -->
+        <div id="toolsPlgHost" hidden></div>
       </section>
 
       <!-- ===== 插件页 ===== -->
@@ -1199,6 +1230,11 @@
         </div>
       </section>
 
+      <!-- ===== 成就页（1.4.23） =====
+           侧栏第三颗「成就」进来的就是这一页。内容全部来自本机配置字段 advs，
+           没有云端、没有积分、没有排行；未解锁的只给灰方块 +「？？？」。
+           基岩版主题下点侧栏这一项不会落到这里，而是直接在基岩版界面里开同内容的弹层
+           （映射见 renderer.js 的 gotoPage）。 -->
       <!-- ===== 导入页 ===== -->
       <section class="page" id="page-import">
         <div class="page-head">
@@ -1418,6 +1454,16 @@
             </div>
             <p class="hint">切换整个启动器的<b>浅色 / 深色</b>外观，点击立即生效并自动保存。想换成<b>仿基岩版主菜单</b>的样子，去下面的「<b>实验性功能</b>」。</p>
           </div>
+
+          <!-- 液态玻璃（1.6.0）：实时模糊 + 流动背景 + 侧栏 4 入口 -->
+          <div class="card set-card">
+            <h3><svg class="ic sm"><use href="#i-paint"/></svg> 液态玻璃</h3>
+            <div class="field-line">
+              <span>实时模糊 + 流动背景；开启后侧栏只保留「主页 / 下载 / 工具箱 / 设置」，插件并入工具箱</span>
+              <button class="btn ghost" id="btnLiquid"><span id="btnLiquidTx">点击开启</span></button>
+            </div>
+            <p class="hint">打开后整个启动器的卡片、按钮、侧边栏都会变成液态玻璃：背后是流动的彩色光，玻璃实时把它模糊出来；鼠标划过时还有一层反光跟着走。关闭就恢复原样。</p>
+          </div>
           <div class="card set-card">
             <h3><svg class="ic sm"><use href="#i-image"/></svg> 背景</h3>
             <div class="bg-mode-list" id="bgModeList">
@@ -1621,11 +1667,14 @@
   </div>
 
   <div id="toasts"></div>
-</div>
+  <!-- 进度提示（1.4.22）：右上角滑入的「达成进度！」；与右下角 toast 分开，避免互相顶掉 -->
+  </div>
 
 <script src="skin3d.js"></script>
+<script src="liquid.js"></script>
 <script src="renderer.js"></script>
-<script src="bedrock.js"></script>
+<!-- 基岩版界面（bedrock.js，200KB）不在这里加载：深色 / 浅色模式用不到，
+     开机就解析它白等约 0.2s。由 renderer.js 的 ensureBedrockScript() 按需拉取（1.4.18）。 -->
 <script src="pcl-versions.js"></script>
 </body>
 </html>

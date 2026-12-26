@@ -15,6 +15,7 @@ app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('disable-gpu');
 
+/* 1.4.23：多了「成就」页（排在诊断与导入之间） */
 const DEFAULTS = ['home', 'download', 'instances', 'tools', 'plugins', 'account', 'friends', 'mp', 'diag', 'import', 'settings'];
 const baseCfg = {
   username: 'Steve', mem: 8, memAuto: true, source: 'bmclapi', gameDir: 'D:\\X',
@@ -89,7 +90,7 @@ app.whenReady().then(async () => {
     lockedEyes: document.querySelectorAll('#railOrderList .rail-ord-row[data-page="home"] .ro-btn[data-act="eye"], #railOrderList .rail-ord-row[data-page="settings"] .ro-btn[data-act="eye"]').length
   }))()`);
   ui = JSON.parse(ui);
-  ok(ui.rows === 11, '顺序列表 11 行', 'rows=' + ui.rows);
+  ok(ui.rows === 11, '顺序列表 11 行（1.4.25 移除「成就」）', 'rows=' + ui.rows);
   ok(ui.starts === 11, '启动页选项 11 个', 'n=' + ui.starts);
   ok(ui.startActive === 'home', '默认启动页 = 主页', 'active=' + ui.startActive);
   ok(ui.lockedEyes === 0, '主页 / 设置 没有「收起」按钮（防锁死）', 'eyes=' + ui.lockedEyes);
@@ -100,7 +101,7 @@ app.whenReady().then(async () => {
   await run(`(() => { const r = document.querySelector('#railOrderList .rail-ord-row[data-page="settings"]'); r.querySelector('.ro-btn[data-act="up"]').click(); return true; })()`);
   await sleep(500);
   rail = await run(JS_RAIL);
-  ok(rail[9] === 'settings', '点一次 ▲「设置」前移一位到导入之前', rail.join(','));
+  ok(rail[9] === 'settings' && rail[8] === 'diag', '点一次 ▲「设置」前移一位到「诊断」之后', rail.join(','));
   for (let i = 0; i < 9; i++) {
     await run(`(() => { const r = document.querySelector('#railOrderList .rail-ord-row[data-page="settings"]'); const b = r.querySelector('.ro-btn[data-act="up"]'); if (b && !b.disabled) b.click(); return true; })()`);
     await sleep(160);

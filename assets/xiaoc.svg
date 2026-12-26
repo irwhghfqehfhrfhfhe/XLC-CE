@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <defs>
+    <linearGradient id="g" x1="14" y1="6" x2="88" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB340"/>
+      <stop offset=".2" stop-color="#FF9F0A"/>
+      <stop offset=".4" stop-color="#FF453A"/>
+      <stop offset=".56" stop-color="#FF375F"/>
+      <stop offset=".72" stop-color="#C64BF0"/>
+      <stop offset=".86" stop-color="#8B5CFF"/>
+      <stop offset="1" stop-color="#0A84FF"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#g)" stroke-width="7.4" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="73.20" cy="50.00" rx="13.2" ry="7.4" transform="rotate(0 73.20 50.00)"/>
+    <ellipse cx="66.40" cy="66.40" rx="13.2" ry="7.4" transform="rotate(45 66.40 66.40)"/>
+    <ellipse cx="50.00" cy="73.20" rx="13.2" ry="7.4" transform="rotate(90 50.00 73.20)"/>
+    <ellipse cx="33.60" cy="66.40" rx="13.2" ry="7.4" transform="rotate(135 33.60 66.40)"/>
+    <ellipse cx="26.80" cy="50.00" rx="13.2" ry="7.4" transform="rotate(180 26.80 50.00)"/>
+    <ellipse cx="33.60" cy="33.60" rx="13.2" ry="7.4" transform="rotate(225 33.60 33.60)"/>
+    <ellipse cx="50.00" cy="26.80" rx="13.2" ry="7.4" transform="rotate(270 50.00 26.80)"/>
+    <ellipse cx="66.40" cy="33.60" rx="13.2" ry="7.4" transform="rotate(315 66.40 33.60)"/>
+  </g>
+</svg>

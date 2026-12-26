@@ -86,6 +86,34 @@
     document.querySelectorAll('[data-rel="reldate"]').forEach(function (el) {
       if (rel.releaseDate) el.textContent = rel.releaseDate;
     });
+
+    /* 多个下载项（便携版 / 安装版 / 绿色版）：按 kind 找，页面用 data-rel="link-<kind>" 等挂上去 */
+    var byKind = {};
+    (Array.isArray(rel.downloads) ? rel.downloads : []).forEach(function (d) {
+      if (!d) return;
+      var k = String(d.kind || '').toLowerCase();
+      if (!k) k = /setup|install/i.test(d.name || '') ? 'installer' : /portable/i.test(d.name || '') ? 'portable' : 'zip';
+      if (k === 'setup') k = 'installer';
+      if (!byKind[k]) byKind[k] = d;
+    });
+    Object.keys(byKind).forEach(function (k) {
+      var d = byKind[k];
+      document.querySelectorAll('[data-rel="link-' + k + '"]').forEach(function (el) {
+        if (d.url) el.href = d.url;
+        else if (d.name) el.href = 'downloads/' + d.name;
+      });
+      document.querySelectorAll('[data-rel="size-' + k + '"]').forEach(function (el) {
+        el.textContent = fmt(d.size);
+      });
+      document.querySelectorAll('[data-rel="name-' + k + '"]').forEach(function (el) {
+        if (d.name) el.textContent = d.name;
+      });
+    });
+    /* 安装版体积单独给首屏用；没有就退回便携版体积，不显示空白 */
+    document.querySelectorAll('[data-rel="size-installer-or-portable"]').forEach(function (el) {
+      var d = byKind.installer || byKind.portable;
+      if (d) el.textContent = fmt(d.size);
+    });
   }
 
   /* 更新日志：release.json 的 history 数组（越靠前越新），页面无需再手改 */

@@ -22,7 +22,7 @@
     launch: '../assets/sfx/launch.wav'
   };
   const pool = Object.create(null);
-  const BD = { kind: '', tab: 'general', play: 'game', prev: '', plug: '' };
+  const BD = { kind: '', tab: 'general', sub: '', play: 'game', prev: '', plug: '', upd: null };
   let friendsCache = [];
   /* 社交面板用的在线状态快照（loadSocial 每次刷新都覆盖一份）：
      「⋮ → 邀请联机」要靠它判断对方在不在线，没这份数据就只能盲发。 */
@@ -242,6 +242,7 @@
     if (vp && vp.classList.contains('on')) renderVers();
     /* 1.4.14：左下角当前实例角标跟着最新选择走 */
     paintInst();
+    paintAdv();          /* 1.4.23：左下角「成就 N / 13」
     /* 「游戏」弹层里的版本下拉：跟着当前实例走 */
     const gsel = document.getElementById('bdGameVer');
     if (gsel && gsel.options.length && cur) gsel.value = cur;
@@ -323,13 +324,25 @@
   /* ---------------- 设置弹层 ----------------
      1.4.5 起「功能」页签整个移除（用户要求）：它原来只是把启动器每一页做个入口网格，
      主菜单 / 关于 / 侧栏已经够了，留着反而多一层。
-     1.4.6 起「诊断」单独成页签（原来只是「关于」里的一颗按钮）。 */
+     1.4.6 起「诊断」单独成页签（原来只是「关于」里的一颗按钮）。
+     1.4.16：按用户要求把设置补齐 —— 每个功能**单独一页**，左侧导航直接列出来，
+     不再把七八个开关挤在同一页里；点任何按钮都停在基岩版界面里（只有主菜单左上角那个
+     开关能回普通模式）。 */
   const TABS = [
     ['general', '通用'],
-    ['game', '游戏'],
+    ['launch', '启动与窗口'],
+    ['game', '游戏与内存'],
+    ['java', 'Java 与参数'],
+    ['source', '下载源'],
+    ['dl', '下载行为'],
+    ['proxy', '网络代理'],
     ['look', '界面'],
+    ['layout', '主菜单布局'],
     ['sound', '音效'],
+    ['saves', '存档与备份'],
+    ['data', '数据与缓存'],
     ['diag', '诊断'],
+    ['update', '更新'],
     ['about', '关于']
   ];
 
@@ -338,31 +351,93 @@
   const NAV = [
     ['grp', '启动器'],
     ['tab', 'general', '通用', 'i-settings'],
-    ['tab', 'game', '游戏', 'i-gamepad'],
+    ['tab', 'launch', '启动与窗口', 'i-play'],
+    ['tab', 'game', '游戏与内存', 'i-gamepad'],
+    ['tab', 'java', 'Java 与参数', 'i-cpu'],
+    ['grp', '下载与网络'],
+    ['tab', 'source', '下载源', 'i-globe'],
+    ['tab', 'dl', '下载行为', 'i-download'],
+    ['tab', 'proxy', '网络代理', 'i-zap'],
     ['grp', '外观与声音'],
     ['tab', 'look', '界面', 'i-palette'],
+    ['tab', 'layout', '主菜单布局', 'i-image'],
     ['tab', 'sound', '音效', 'i-volume'],
-    ['grp', '维护'],
+    ['grp', '数据与维护'],
+    ['tab', 'saves', '存档与备份', 'i-folder'],
+    ['tab', 'data', '数据与缓存', 'i-drive'],
     ['tab', 'diag', '诊断', 'i-pulse'],
+    ['tab', 'update', '更新', 'i-refresh'],
     ['tab', 'about', '关于', 'i-info']
   ];
   /* 右侧每页顶端的大标题 + 一句说明（游戏里「可访问性 / 适合所有人」那个位置） */
   const PHEAD = {
-    general: ['通用', '启动器的日常行为：玩家名、启动后的窗口、进游戏的语言'],
-    game: ['游戏', '默认实例、内存分配与版本隔离'],
-    look: ['界面', '当前外观，以及每次打开启动器先看到哪一页'],
+    general: ['通用', '玩家名与每次打开启动器先进哪一页'],
+    launch: ['启动与窗口', '启动器自己的行为，以及游戏窗口长什么样'],
+    game: ['游戏与内存', '默认实例、内存分配与版本隔离'],
+    java: ['Java 与参数', '用哪个 Java、额外 JVM 参数、启动前命令'],
+    source: ['下载源', '游戏本体 / 资源 / Java 从哪儿下'],
+    dl: ['下载行为', '线程、限速与下完要不要提醒你'],
+    proxy: ['网络代理', '连不上官方源时，可以让下载走代理'],
+    look: ['界面', '主菜单背景、界面密度与缩放'],
+    layout: ['主菜单布局', '主菜单上的按钮、标题、角色都能拖到任意位置'],
     sound: ['音效', '按钮点击声与音量，不影响游戏里的声音'],
+    saves: ['存档与备份', '每次启动前自动备份存档，误删也能找回来'],
+    data: ['数据与缓存', '数据目录、缓存、设置导入导出、诊断包'],
     diag: ['诊断', '游戏起不来、下载失败时，先看这里'],
-    about: ['关于', '版本号、检查更新、下载页入口']
+    update: ['更新', '版本号、自动检查的频率、更新通道'],
+    about: ['关于', '版本信息、开源许可与项目主页']
   };
   const paneHead = (k) => '<div class="bd-set-hd"><h3>' + PHEAD[k][0] + '</h3><p>' + PHEAD[k][1] + '</p></div>';
 
+  /* 只读信息行（路径 / 版本号这类不给改的）：右侧一段等宽小字，长了自动省略 */
+  const kvRow = (name, desc, value, title) =>
+    '<div class="bd-opt"><div class="bd-opt-main"><div class="bd-opt-name">' + name + '</div>' +
+    (desc ? '<div class="bd-opt-desc">' + desc + '</div>' : '') + '</div>' +
+    '<div class="bd-opt-ctl"><span class="bd-kv"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(value) + '</span></div></div>';
+  /* 一行操作按钮（导出 / 导入 / 清理 这类） */
+  const actRow = (name, desc, btns) =>
+    '<div class="bd-opt"><div class="bd-opt-main"><div class="bd-opt-name">' + name + '</div>' +
+    (desc ? '<div class="bd-opt-desc">' + desc + '</div>' : '') + '</div>' +
+    '<div class="bd-opt-ctl">' + btns + '</div></div>';
+  /* 小号数字输入（线程 / 限速 / 保留份数） */
+  const numInp = (id, val, min, max, step, unit) =>
+    '<input type="number" class="bd-inp bd-num" id="' + id + '" min="' + min + '" max="' + max +
+    '" step="' + (step || 1) + '" value="' + esc(String(val)) + '">' +
+    (unit ? '<span class="bd-unit">' + unit + '</span>' : '');
+  const btn = (act, text, cls, extra) =>
+    '<button type="button" class="bd-btn' + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-sfx="click"' +
+    (extra || '') + '>' + text + '</button>';
+
+
   function paneGeneral() {
     const c = cfg();
+    const startOpts = [['home', '启动器主页'], ['bedrock', '基岩版主菜单'], ['download', '下载'], ['instances', '实例管理'],
+      ['account', '账户 / 更衣室'], ['friends', '好友'], ['settings', '启动器设置']].map(o =>
+      '<option value="' + o[0] + '"' + ((c.startPage || 'home') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>');
     return optRow('玩家名', '离线模式下进游戏用的名字（和启动器主页的玩家名同一个）',
         '<input class="bd-inp" id="bdName" maxlength="16" value="' + esc(c.username || playerName()) + '" spellcheck="false">') +
-      optRow('启动游戏后', '点启动后启动器窗口怎么处理',
+      optRow('打开启动器先进入', '每次打开启动器先看到哪一页',
+        '<select class="bd-sel" id="bdStartPage">' + startOpts.join('') + '</select>');
+  }
+  /* 启动与窗口（1.4.16）：启动器自己的行为 + 游戏窗口的样子 */
+  function paneLaunch() {
+    const c = cfg();
+    const ws = c.winSize || {};
+    const prio = [['normal', '普通'], ['abovenormal', '较高'], ['high', '高'], ['below', '较低（后台挂机）']]
+      .map(o => '<option value="' + o[0] + '"' + ((c.procPriority || 'normal') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+    return optRow('启动游戏后', '点启动后启动器窗口怎么处理',
         seg('launcherVisibility', c.launcherVisibility || 'keep', [['keep', '保持'], ['min', '最小化'], ['hide', '隐藏']])) +
+      optRow('点「关闭」时', '「收进托盘」= 启动器继续在后台跑，托盘图标右键可以真正退出',
+        seg('closeAction', c.closeAction || 'quit', [['quit', '退出启动器'], ['tray', '收进托盘']])) +
+      optRow('游戏窗口标题', '留空就用游戏默认（<code>Minecraft 版本号</code>）',
+        '<input class="bd-inp" id="bdWinTitle" maxlength="80" value="' + esc(c.winTitle || '') + '" placeholder="留空 = 默认" spellcheck="false">') +
+      optRow('游戏窗口大小', '0 表示不指定；「最大化」时忽略这里的尺寸',
+        numInp('bdWinW', ws.w || 0, 0, 7680, 1, '×') + numInp('bdWinH', ws.h || 0, 0, 4320, 1, 'px') +
+        seg('winMax', ws.max ? '1' : '0', [['0', '窗口'], ['1', '最大化']])) +
+      optRow('游戏进程优先级', '高优先级更跟手，但会抢系统资源',
+        '<select class="bd-sel" id="bdProcPrio">' + prio + '</select>') +
+      optRow('优先使用独显', '笔记本双显卡时请求高性能显卡',
+        seg('gpuPref', c.gpuPref ? '1' : '0', [['1', '开'], ['0', '关']])) +
       optRow('强制简体中文', '启动前把游戏语言改成简体中文，进游戏不用再翻设置',
         seg('forceChinese', c.forceChinese === false ? '0' : '1', [['1', '开'], ['0', '关']]));
   }
@@ -382,25 +457,74 @@
       optRow('版本隔离', '每个实例单独的 mods / saves，互不干扰',
         seg('forceIsolate', c.forceIsolate || 'auto', [['auto', '自动'], ['on', '强制开'], ['off', '关']]));
   }
+  /* Java 与参数（1.4.16）：Java 选择单独一页（右侧「选择…」进二级列表） */
+  function paneJava() {
+    const c = cfg();
+    const cur = c.javaPath || '';
+    return kvRow('当前使用的 Java', '留空 = 按实例需要的版本自动挑（推荐）', cur || '自动挑选',
+        cur || '自动挑选') +
+      actRow('换一个 Java', '列出这台机器上所有检测到的 Java，点一行就用它',
+        btn('javapick', '选择…') + btn('javadetect', '重新检测', 'bd-mini')) +
+      optRow('JVM 参数', '全局默认，例如 <code>-XX:+UseG1GC</code>；留空即不添加',
+        '<input class="bd-inp" id="bdJvm" value="' + esc(c.jvmArgs || '') + '" placeholder="留空 = 不添加" spellcheck="false">') +
+      optRow('游戏参数', '附加在游戏后面的参数，例如 <code>--width 1280</code>',
+        '<input class="bd-inp" id="bdGameArgs" value="' + esc(c.gameArgs || '') + '" placeholder="可选" spellcheck="false">') +
+      optRow('启动前执行命令', '支持 <code>${gameDir}</code> / <code>${version}</code> 占位；留空即不执行',
+        '<input class="bd-inp" id="bdPreCmd" value="' + esc(c.preLaunchCmd || '') + '" placeholder="可选" spellcheck="false">') +
+      actRow('下载 Java 运行时', '官方运行时，一个约 100 MB；已经装过就直接复用',
+        btn('jvdl8', 'Java 8', 'bd-mini') + btn('jvdl17', 'Java 17', 'bd-mini') + btn('jvdl21', 'Java 21', 'bd-mini')) +
+      '<div class="bd-note">Java 版本跟游戏版本要对上：<b>1.16.5 及更早要 8</b>，1.17 要 16，1.18–1.20.4 要 17，1.20.5 起要 21。挑错了会打不开游戏，启动日志里会明说。</div>';
+  }
+  function paneSource() {
+    const c = cfg();
+    return optRow('下载源', '官方源在国内经常慢，BMCLAPI 是国内公认的镜像',
+        seg('source', c.source || 'bmclapi', [['bmclapi', 'BMCLAPI'], ['official', '官方'], ['custom', '自定义']])) +
+      optRow('自定义镜像', '只有上面选了「自定义」才生效，填 https:// 开头的地址',
+        '<input class="bd-inp" id="bdCustomSrc" value="' + esc(c.customSource || '') + '" placeholder="https://your-mirror.example.com" spellcheck="false">') +
+      actRow('测速', '实测这台机器到两个源的延迟，结果直接显示在下面',
+        btn('ping', '测速') + btn('pingauto', '自动选最快', 'bd-green')) +
+      '<div class="bd-note" id="bdPingOut">还没测速。点「测速」看看哪个源快。</div>';
+  }
+  function paneDl() {
+    const c = cfg();
+    return optRow('最大线程数', '分块并行下载，越多越快，但吃磁盘和网络；建议 8–32',
+        numInp('bdDlThreads', typeof c.dlThreads === 'number' ? c.dlThreads : 8, 1, 64, 1, '线程')) +
+      optRow('速度限制', '对游戏本体 / 资源 / Java 全部生效，0 = 不限速',
+        numInp('bdSpeedLimit', c.speedLimit || 0, 0, 100000, 256, 'KB/s')) +
+      optRow('下载完成时提醒', '弹一条系统通知（启动器在后台时也能看到）',
+        seg('notifyDone', c.notifyDone === false ? '0' : '1', [['1', '开'], ['0', '关']]));
+  }
+  /* 网络代理（1.4.16）：连不上官方源时的备选路线 */
+  function paneProxy() {
+    const c = cfg();
+    const mode = c.proxyMode || 'system';
+    return optRow('代理模式', '「跟随系统」= 用 Windows 的代理设置；「直连」= 一律不走代理',
+        seg('proxyMode', mode, [['system', '跟随系统'], ['direct', '直连'], ['custom', '手动']])) +
+      optRow('代理地址', '只有「手动」才生效，例如 <code>http://127.0.0.1:7890</code>；只填 host:port 会自动补 http://',
+        '<input class="bd-inp" id="bdProxyUrl" value="' + esc(c.proxyUrl || '') + '" placeholder="http://127.0.0.1:7890" spellcheck="false">') +
+      actRow('测试', '让启动器自己解析一遍官方地址，看实际走的是哪条路', btn('proxytest', '测试连通性')) +
+      '<div class="bd-note" id="bdProxyOut">改完立即生效，不用重启。代理填错会让所有下载失败 —— 不确定就选「跟随系统」。</div>';
+  }
   function paneLook() {
     const c = cfg();
-    const startOpts = [['home', '启动器主页'], ['bedrock', '基岩版主菜单'], ['download', '下载'], ['instances', '实例管理'],
-      ['account', '账户 / 更衣室'], ['friends', '好友'], ['settings', '启动器设置']].map(o =>
-      '<option value="' + o[0] + '"' + ((c.startPage || 'home') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>');
-    /* 这一页**故意没有**主题选择器（1.4.4）：
-       以前这里摆着「深色 / 浅色 / 基岩版」，手滑点一下就弹出基岩版、掉回普通启动器，
-       看着像点了「退出基岩版」。现在只显示当前外观，要换回去统一走
-       「启动器设置 → 实验性功能 → 关闭基岩版主题」——那是唯一出口。 */
-    return optRow('当前外观', '基岩版主菜单。要换回深色 / 浅色，去「启动器设置 → 实验性功能 → 关闭基岩版主题」',
+    /* 这一页**故意没有**主题选择器（1.4.4）：手滑点一下就掉回普通启动器，
+       看着像点了「退出基岩版」。1.4.16 起连「去普通设置里关掉」的提示也删了 ——
+       用户要求：只有主菜单左上角那个开关能退出基岩版。 */
+    return optRow('当前外观', '基岩版主菜单。这个设置页本身就是基岩版的，改任何一项都不会跳回普通界面',
         '<span class="bd-tag cur">基岩版</span>') +
       optRow('主菜单背景', '「跟随时间」按本机时钟自动换：白天 / 黄昏 / 夜晚，下载页、诊断页一起变',
         seg('bdSky', c.bdSky || 'auto', [['auto', '跟随时间'], ['day', '白天'], ['dusk', '黄昏'], ['night', '夜晚']])) +
-      optRow('自定义控件', '主菜单上的标题、四颗按钮、社交、3D 角色…都能拖到任意位置，拖右下角小方块改大小（只影响基岩版主菜单）',
-        '<button type="button" class="bd-btn bd-green" data-act="layoutedit" data-sfx="click">开始调整</button>') +
-      optRow('控件布局', '摆乱了就一键退回出厂位置，或只复位某一块（在调整界面里）',
-        '<button type="button" class="bd-btn" data-act="layoutreset" data-sfx="click">全部复位</button>') +
-      optRow('启动后进入', '每次打开启动器先看到哪一页',
-        '<select class="bd-sel" id="bdStartPage">' + startOpts.join('') + '</select>');
+      optRow('界面密度', '紧凑 = 列表更密、一屏看得更多；宽松 = 行更高、更好点',
+        seg('uiDensity', c.uiDensity || 'normal', [['compact', '紧凑'], ['normal', '标准'], ['loose', '宽松']])) +
+      optRow('界面缩放', '整个启动器一起放大 / 缩小（小屏幕或高分屏用）',
+        seg('uiScale', c.uiScale || 100, [['90', '90%'], ['100', '100%'], ['110', '110%'], ['125', '125%']]));
+  }
+  function paneLayout() {
+    return actRow('自定义控件', '主菜单上的标题、四颗按钮、社交、3D 角色…都能拖到任意位置，拖右下角小方块改大小',
+        btn('layoutedit', '开始调整', 'bd-green')) +
+      actRow('控件布局', '摆乱了就一键退回出厂位置',
+        btn('layoutreset', '全部复位')) +
+      '<div class="bd-note">调整时按 <b>Esc</b> 或右上角「完成」保存退出。布局只影响基岩版主菜单，普通界面不受影响。</div>';
   }
   function paneSound() {
     const c = cfg();
@@ -415,6 +539,35 @@
         '<svg class="ic sm"><use href="#i-play"/></svg>播放</button>') +
       '<div class="bd-note">音效取自游戏里的一记敲击（<b>assets/sfx/*.wav</b>，4 个、总共约 13 KB），只在你点按钮时响，不会自己播。</div>';
   }
+  /* 存档与备份（1.4.16）：自动备份在每次启动游戏前跑，主进程异步做，不拖慢启动 */
+  function paneSaves() {
+    const c = cfg();
+    const keep = String(c.backupKeep || 5);
+    return optRow('自动备份', '每次启动游戏前把存档复制一份（在后台跑，不会拖慢启动）',
+        seg('autoBackup', c.autoBackup ? '1' : '0', [['1', '开'], ['0', '关']])) +
+      optRow('保留份数', '超过这个数量就删最旧的，免得把硬盘塞满',
+        seg('backupKeep', keep, [['3', '3 份'], ['5', '5 份'], ['10', '10 份'], ['20', '20 份']])) +
+      actRow('立即备份', '现在就把所有存档复制一份到备份目录',
+        btn('backupnow', '立即备份', 'bd-green') + btn('backupdir', '打开目录', 'bd-mini')) +
+      '<div class="bd-note" id="bdBackupStat">正在读取备份概况…</div>';
+  }
+  function paneData() {
+    const c = cfg();
+    return kvRow('数据目录', '配置、皮肤、日志、备份都在这里', c.dataDir || '—', c.dataDir) +
+      kvRow('游戏目录', '.minecraft 所在位置', c.gameDir || '—', c.gameDir) +
+      actRow('打开目录', '不想记路径就点这里', btn('dataopendir', '数据目录', 'bd-mini') + btn('gameopendir', '游戏目录', 'bd-mini')) +
+      actRow('清理缓存', '删掉图标缓存 / 下载缓存；<b>不碰</b>存档、模组、账户、皮肤',
+        btn('clearcache', '清理缓存')) +
+      actRow('设置的导入导出', '导出的文件只有偏好，不含账户令牌与好友',
+        btn('exportcfg', '导出', 'bd-mini') + btn('importcfg', '导入', 'bd-mini')) +
+      actRow('导出诊断包', '日志 + 配置（脱敏）+ 系统信息打成一个 zip，排查问题时发它最快',
+        btn('diagbundle', '导出…')) +
+      optRow('日志保留', '启动时自动清理超过这个天数的日志（latest.log 永远保留）',
+        seg('logKeepDays', String(c.logKeepDays == null ? 14 : c.logKeepDays),
+          [['0', '不清理'], ['7', '7 天'], ['14', '14 天'], ['30', '30 天']])) +
+      actRow('日志文件', 'latest.log 一直在记，出问题时先看它',
+        btn('logopendir', '打开目录', 'bd-mini') + btn('logclear', '清空日志', 'bd-mini bd-danger'));
+  }
   /* 诊断（1.4.6）：从「关于」里独立出来的页签。
      内容不是重写的 —— 还是把 #page-diag 那一整块借进来（跟诊断页 / 下载页借资源区块同一个手法），
      崩溃分析、实例完整性、AI 分析、启动器崩溃记录全用 renderer 原来那套，只换材质。 */
@@ -425,11 +578,9 @@
       '</div>' +
       '<div class="bd-diag-body bd-diag-flat" id="bdDiagPane"></div>';
   }
-  /* 关于（1.4.6）：只剩「版本号 + 检查更新 + 打开下载页」三样，
-     跟普通界面「设置 → 版本更新」那张卡做的事完全一样，只是换成基岩版材质。
-     原来的「完整设置 / 诊断 / 账户」三颗入口按钮都撤了 —— 设置页本来就在设置里，
-     诊断已成页签，账户在主菜单有「切换账户」。 */
-  function paneAbout() {
+  /* 更新（1.4.16）：从「关于」里拆出来单独一页 —— 有了检查频率 / 通道 / 跳过快照这些选项，
+     再挤在关于页里就太长了 */
+  function paneUpdate() {
     const c = cfg();
     return '<div class="bd-upd">' +
         '<div class="bd-upd-main">' +
@@ -443,11 +594,54 @@
           '<button type="button" class="bd-btn" data-act="opendl" data-sfx="click">打开下载页</button>' +
         '</div>' +
       '</div>' +
+      optRow('自动检查更新', '每次启动时安静地查一下，有新版就在主菜单提示',
+        seg('autoCheckUpdate', c.autoCheckUpdate === false ? '0' : '1', [['1', '开'], ['0', '关']])) +
+      optRow('检查频率', '「每次启动」最及时；不想被打扰就选「从不」',
+        seg('updateEvery', String(c.updateEvery == null ? 1 : c.updateEvery),
+          [['0', '每次启动'], ['1', '每天'], ['7', '每周'], ['-1', '从不']])) +
+      optRow('跳过快照版', '只接受正式版，快照 / 预发布不再提示',
+        seg('skipPreviewUpdate', c.skipPreviewUpdate ? '1' : '0', [['1', '开'], ['0', '关']])) +
       '<div class="bd-upd-out" id="bdUpdOut"><div class="bd-empty">点「检查更新」从官方下载页读取最新版本。</div></div>';
   }
+  /* 关于（1.4.16）：版本 + 许可 + 项目主页。全部留在基岩版里，外链走系统浏览器 */
+  function paneAbout() {
+    const c = cfg();
+    /* 进度一览已随成就功能移除（1.4.25） */
+    return kvRow('启动器版本', 'XLC CE Launcher', c.appVersion || '—') +
+      kvRow('运行方式', '便携版 = 数据放在 exe 旁边的 XLC数据 里', c.portableMode ? '便携版' : '安装版',
+        c.portableMode ? '便携版' : '安装版') +
+      actRow('开源许可', '启动器本体与随包分发的第三方向组件条款', btn('licenses', '查看许可')) +
+      actRow('项目主页', '源码、更新日志、问题反馈', btn('opengh', 'GitHub', 'bd-mini') + btn('opendoc', '下载页', 'bd-mini')) +
+      '<div class="bd-note">喜欢的话给个 Star —— 项目地址 <b>github.com/irwhghfqehfhrfhfhe/XLC-CE</b>。</div>';
+  }
+  /* 成就（1.4.23）：跟普通界面「成就」页同一份 advs，只是版式换成方块卡片。
+     未解锁不剧透（灰方块 + ？？？），已解锁的绿描边 + 一颗勾。 */
+  function advBody() {
+    let st = { defs: [], progress: { got: 0, total: 0 } };
+    try { if (typeof advState === 'function') st = advState(); } catch (_) {}
+    const got = st.progress.got || 0, total = st.progress.total || st.defs.length || 0;
+    const pct = total ? (got / total) * 100 : 0;
+    const rows = st.defs.map(d => {
+      const ic = (typeof advIconHtml === 'function') ? advIconHtml(d.icon) : '';
+      return '<div class="bd-adv-cell' + (d.got ? ' got' : '') + '">' +
+          '<span class="bd-adv-ic">' + ic + (d.got ? '' : '<i class="bd-adv-lk">?</i>') + '</span>' +
+          '<span class="bd-adv-tx"><b>' + esc(d.got ? d.name : '？？？') + '</b>' +
+            '<em>' + esc(d.got ? d.desc : '还没解锁') + '</em></span>' +
+          (d.got ? '<span class="bd-adv-ok"><svg class="ic sm"><use href="#i-check"/></svg></span>' : '') +
+        '</div>';
+    }).join('');
+    return '<div class="bd-adv-sum">' +
+        '<div class="bd-adv-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+        '<span><b>' + got + '</b> / ' + total + ' · ' +
+          (got >= total ? '全部收齐了，谢谢你把这些角落都走了一遍' : '不用刻意刷，正常用就会一条条亮起来') + '</span>' +
+      '</div>' +
+      '<div class="bd-adv-grid">' + rows + '</div>';
+  }
   const PANES = {
-    general: paneGeneral, game: paneGame, look: paneLook,
-    sound: paneSound, diag: paneDiag, about: paneAbout
+    general: paneGeneral, launch: paneLaunch, game: paneGame, java: paneJava,
+    source: paneSource, dl: paneDl, proxy: paneProxy, look: paneLook,
+    layout: paneLayout, sound: paneSound, saves: paneSaves, data: paneData,
+    diag: paneDiag, update: paneUpdate, about: paneAbout
   };
 
   function settingsBody() {
@@ -463,6 +657,86 @@
         '<div class="bd-panes">' + panes + '</div>' +
       '</div>';
   }
+
+  /* ---------------- 设置内的二级页（1.4.16） ----------------
+   * 用户要求：设置里点任何按钮都别把人带回普通界面。所以「选 Java / 看许可」这类
+   * 需要另一块地方做的事，做成**设置内部的二级页** —— 顶部返回箭头回设置列表，
+   * Esc 也是回上一级，只有列表页的返回才是关掉设置回主菜单。 */
+  const SUBHEAD = {
+    java: ['选择 Java', '点一行就用它；「自动挑选」按实例需要的版本走'],
+    licenses: ['开源许可', '启动器本体与随包分发的第三方组件']
+  };
+  function subBody(kind) {
+    if (kind === 'java') {
+      return '<div class="bd-set-body"><div class="bd-panes">' +
+          '<div class="bd-pane on" data-pane="java-sub">' +
+            '<div class="bd-set-hd"><h3>选择 Java</h3><p>' + SUBHEAD.java[1] + '</p></div>' +
+            '<div class="bd-list" id="bdJavaList"><div class="bd-empty">正在检测本机 Java…</div></div>' +
+            '<div class="bd-note">手动指定只对<b>所有实例</b>生效；单个实例还能在「游戏 → 实例设置」里单独覆盖。</div>' +
+          '</div></div></div>';
+    }
+    /* 许可：内容由 loadLicPane 异步填（LICENSE / THIRD-PARTY.md 在 asar 里，只能让主进程读） */
+    return '<div class="bd-set-body"><div class="bd-panes">' +
+        '<div class="bd-pane on" data-pane="lic-sub">' +
+          '<div class="bd-set-hd"><h3>开源许可</h3><p>' + SUBHEAD.licenses[1] + '</p></div>' +
+          '<div class="bd-lic" id="bdLicBody"><div class="bd-empty">正在读取…</div></div>' +
+        '</div></div></div>';
+  }
+  async function loadJavaPane() {
+    const box = document.getElementById('bdJavaList');
+    if (!box) return;
+    const r = await window.lmc.javaList().catch(() => null);
+    if (!document.getElementById('bdJavaList')) return;   /* 期间可能已经返回设置列表了 */
+    const list = (r && r.ok && Array.isArray(r.javas)) ? r.javas : [];
+    const cur = cfg().javaPath || '';
+    const rows = list.map(j => {
+      const on = cur && j.path === cur;
+      return '<div class="bd-item bd-jrow' + (on ? ' on' : '') + '">' +
+          '<div class="bd-ic"><svg class="ic"><use href="#i-cpu"/></svg></div>' +
+          '<div class="bd-item-main"><b>Java ' + esc(String(j.major || '?')) +
+            (j.ver ? ' <i class="bd-jver">' + esc(j.ver) + '</i>' : '') + '</b>' +
+            '<span class="bd-jpath" title="' + esc(j.path) + '">' + esc(j.path) + '</span></div>' +
+          '<div class="bd-act">' + (on
+            ? '<span class="bd-tag cur">在用</span>'
+            : '<button type="button" class="bd-btn bd-mini bd-green" data-juse="' + esc(j.path) + '">使用</button>') +
+          '</div></div>';
+    }).join('');
+    const autoRow = '<div class="bd-item bd-jrow' + (!cur ? ' on' : '') + '">' +
+        '<div class="bd-ic"><svg class="ic"><use href="#i-refresh"/></svg></div>' +
+        '<div class="bd-item-main"><b>自动挑选 <i class="bd-jver">推荐</i></b>' +
+          '<span>按每个实例要求的 Java 版本自动选（1.20.5 起要 21，1.18–1.20.4 要 17…）</span></div>' +
+        '<div class="bd-act">' + (!cur ? '<span class="bd-tag cur">在用</span>'
+          : '<button type="button" class="bd-btn bd-mini" data-juse="">改回自动</button>') + '</div></div>';
+    box.innerHTML = (list.length ? rows : '<div class="bd-empty">没有检测到 Java。可以先用下面几个按钮装一个官方运行时。</div>') + autoRow;
+  }
+  async function loadLicPane() {
+    const box = document.getElementById('bdLicBody');
+    if (!box) return;
+    const r = await window.lmc.getLicenses().catch(() => null);
+    if (!document.getElementById('bdLicBody')) return;
+    if (!r || !r.ok) { box.innerHTML = '<div class="bd-empty">读取失败：' + esc((r && r.error) || '未知错误') + '</div>'; return; }
+    box.innerHTML =
+      '<h4>' + esc(r.name || 'XLC CE Launcher') + ' ' + esc(r.version || '') + ' · 本体许可</h4>' +
+      '<pre class="bd-lic-pre">' + esc(r.license || '（许可文件缺失）') + '</pre>' +
+      (r.thirdParty ? '<h4>第三方组件</h4><pre class="bd-lic-pre">' + esc(r.thirdParty) + '</pre>' : '') +
+      (r.terracottaLicense ? '<h4>Terracotta（联机内核）</h4><pre class="bd-lic-pre">' + esc(r.terracottaLicense) + '</pre>' : '');
+  }
+  /* 存档备份概况：份数 / 最新一份 / 占用空间 */
+  async function loadBackupPane() {
+    const box = document.getElementById('bdBackupStat');
+    if (!box) return;
+    const r = await window.lmc.savesBackupInfo().catch(() => null);
+    if (!document.getElementById('bdBackupStat')) return;
+    if (!r || !r.ok) { box.textContent = '读取备份概况失败。'; return; }
+    if (!r.count) {
+      box.innerHTML = '还没有备份。<b>自动备份</b>打开后，每次启动游戏都会存一份；也可以点上面的「立即备份」。';
+      return;
+    }
+    const mb = r.bytes ? (r.bytes / 1048576).toFixed(1) + ' MB' : '—';
+    box.innerHTML = '已有 <b>' + r.count + '</b> 份备份 · 最新一份 <b>' + esc(r.latest) + '</b> · 共占 <b>' + mb + '</b>' +
+      ' · 超过 <b>' + r.keep + '</b> 份会自动删最旧的';
+  }
+
   function repaintSettings() {
     const sheet = document.getElementById('bdSheet');
     if (!sheet) return;
@@ -471,30 +745,50 @@
     /* 满屏（1.4.9）：最上面一条浅灰标题栏 + 左边分组导航 + 右边选项，
        背景露出主菜单的全景，跟游戏里的设置界面一个样子。 */
     sheet.className = 'bd-sheet bd-set';
+    const sub = BD.sub ? SUBHEAD[BD.sub] : null;
     sheet.innerHTML =
       '<div class="bd-set-top">' +
-        '<button type="button" class="bd-set-back" data-close data-sfx="back" title="返回（Esc）">' +
+        '<button type="button" class="bd-set-back" data-setback data-sfx="back" title="' +
+          (sub ? '返回设置（Esc）' : '返回主菜单（Esc）') + '">' +
           '<svg class="ic"><use href="#i-chevron-left"/></svg></button>' +
-        '<div class="bd-ttl">设置</div>' +
+        '<div class="bd-ttl">' + (sub ? sub[0] : '设置') + '</div>' +
         '<div class="bd-set-tag">基岩版界面</div>' +
       '</div>' +
-      settingsBody() +
+      (sub ? subBody(BD.sub) : settingsBody()) +
       '<div class="bd-sheet-foot"><span class="bd-left">改完立即生效并自动保存</span>' +
         '<button type="button" class="bd-btn" data-close>完成</button></div>';
     afterPanePaint();
   }
-  /* 页签内容有「活物」要挂上去：诊断那块 DOM、关于页的更新状态 */
+  /* 页签内容有「活物」要挂上去：诊断那块 DOM、更新状态、备份概况、Java 列表、许可正文 */
   function afterPanePaint() {
     if (BD.kind !== 'settings') return;
+    if (BD.sub === 'java') { loadJavaPane(); return; }
+    if (BD.sub === 'licenses') { loadLicPane(); return; }
     if (BD.tab === 'diag') dgMount(document.getElementById('bdDiagPane'));
     else if (DG.host && DG.host.id === 'bdDiagPane') dgRelease();
-    if (BD.tab === 'about') loadUpdPane();
+    if (BD.tab === 'update') loadUpdPane();
+    if (BD.tab === 'saves') loadBackupPane();
   }
   function paintTab(tab) {
     BD.tab = tab;
+    BD.sub = '';
     document.querySelectorAll('#bdSheet .bd-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     document.querySelectorAll('#bdSheet .bd-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === tab));
     afterPanePaint();
+  }
+  /* 返回上一级：二级页 → 设置列表；列表 → 关掉设置（回主菜单，仍然是基岩版） */
+  function settingsBack() {
+    if (BD.sub) {
+      BD.sub = '';
+      repaintSettings();
+      return;
+    }
+    closeSheet();
+  }
+  /* 进二级页（不关弹层、不换页面） */
+  function openSetSub(kind) {
+    BD.sub = kind;
+    repaintSettings();
   }
 
   /* ---------------- 好友弹层 ---------------- */
@@ -1344,9 +1638,29 @@
     /* 满屏面板自己会铺满，遮罩就不用再压一层黑 —— 否则全景被 .bd-ov 的
        0.58 + 面板自身的底色叠两次，几乎全黑，等于没背景。
        1.4.13：联机 / 切换账户 / 更衣室也改成满屏，一并算进来 */
-    const FULL_KINDS = { settings: 1, game: 1, lan: 1, accounts: 1, dress: 1 };
+    const FULL_KINDS = { settings: 1, game: 1, lan: 1, accounts: 1, dress: 1, upd: 1, adv: 1 };
     root.classList.toggle('bd-full', !!FULL_KINDS[kind]);
-    if (kind === 'settings') { repaintSettings(); }
+    if (kind === 'settings') {
+      BD.sub = '';
+      repaintSettings();
+      /* 进度「想去哪就去哪」：基岩版的设置面板打开也算（跟普通设置页共用同一条） */
+      if (typeof advUnlock === 'function') advUnlock('settings_open');
+    }
+    else if (kind === 'adv') {
+      /* 左下角「成就」：满屏面板，跟普通成就页同一份记录（1.4.23）。
+         先喊 unlock 再画 —— advUnlock 的第一段是同步的（advs 先落内存），
+         这样「打开成就页」这条自己也会出现在面板里，不会慢一拍只显示 4 / 13。 */
+      if (typeof advUnlock === 'function') advUnlock('adv_open');
+      sheet.className = 'bd-sheet bd-set';
+      sheet.innerHTML = paneShell({
+        ttl: '成就', tag: '进度 · 基岩版界面',
+        head: '成就', sub: '用着用着就会亮起来 · 只记在本机，不联网、不计分、没有排行',
+        cls: 'bd-adv', body: advBody(),
+        left: '跟普通界面「成就」页是同一份记录',
+        foot: '<button type="button" class="bd-btn" data-close>关闭</button>'
+      });
+      paintAdv();
+    }
     else if (kind === 'game') {
       /* 1.4.10：整页换成游戏里的「游戏」界面（顶部灰条 + 游戏/插件 两个通栏页签 + 石块面板） */
       sheet.className = 'bd-sheet bd-play';
@@ -1406,6 +1720,17 @@
         foot: '<button type="button" class="bd-btn" data-close>关闭</button>'
       });
       ensureLan();
+    } else if (kind === 'upd') {
+      /* 更新提示：不铺满，居中一张游戏里那种对话框（1.4.17）
+         1.4.21：已经在下载 / 已下完的话直接开进度视图，关掉再打开不丢状态 */
+      UPB.host = 'mc';
+      sheet.className = 'bd-sheet bd-mc';
+      if (UPB.dl) {
+        sheet.innerHTML = mcUpdDlHTML(BD.upd || UPB.info || {});
+        renderUpdDl();
+      } else {
+        sheet.innerHTML = mcUpdHTML(BD.upd || UPB.info || {});
+      }
     } else if (kind === 'vers') {
       /* 左下角实例角标点开的就是它：点一行就地换版本（1.4.14） */
       sheet.className = 'bd-sheet bd-sm';
@@ -1463,6 +1788,8 @@
     sync();
     /* 从「游戏」页开的社交面板：关掉以后回到游戏页，而不是甩回主菜单 */
     if (prev === 'game') openSheet('game');
+    /* 在「设置 → 更新」里点检测弹出来的更新框：关掉回设置，别把人丢回主菜单 */
+    else if (prev === 'settings') openSheet('settings');
   }
 
   /* ---------------- 保存与选项 ---------------- */
@@ -1540,7 +1867,31 @@
         applySky();
         break;
       }
-      default: break;
+      case 'winMax': {
+        /* 游戏窗口「最大化」是 winSize 对象里的一个字段，不能按纯值存 */
+        const ws = Object.assign({ w: 0, h: 0, max: false }, c.winSize || {});
+        ws.max = val === '1';
+        c.winSize = ws; markSeg('winMax', val);
+        await saveCfg({ winSize: ws });
+        break;
+      }
+      default: {
+        /* 1.4.16 新增的一批选项：能归类的就归类，别再一个个写 case */
+        const BOOLS = { gpuPref: 1, notifyDone: 1, autoBackup: 1, autoCheckUpdate: 1, skipPreviewUpdate: 1 };
+        const NUMS = { backupKeep: 1, logKeepDays: 1, updateEvery: 1, uiScale: 1 };
+        const STRS = { closeAction: 1, proxyMode: 1, uiDensity: 1, source: 1 };
+        if (!BOOLS[key] && !NUMS[key] && !STRS[key]) break;
+        let v = val;
+        if (BOOLS[key]) v = val === '1';
+        else if (NUMS[key]) v = Number(val);
+        c[key] = v;
+        markSeg(key, val);
+        await saveCfg({ [key]: v });
+        if (key === 'uiDensity' || key === 'uiScale') applyUiDensity();
+        if (key === 'notifyDone' && v) toast('下载完成时会弹系统通知');
+        if (key === 'autoBackup' && v) toast('以后每次启动游戏前都会备份一份存档');
+        break;
+      }
     }
   }
 
@@ -1583,6 +1934,29 @@
       if (BD.kind === 'social') loadSocial();
       return;
     }
+    /* ---- 1.4.16 新增的输入项：统一在这里落盘（都带防抖，打字时不会疯狂写配置） ---- */
+    if (t.id === 'bdWinTitle') { debounceSave({ winTitle: t.value.trim() }, 500); return; }
+    if (t.id === 'bdWinW' || t.id === 'bdWinH') {
+      const num = (id, max) => Math.max(0, Math.min(max, parseInt((document.getElementById(id) || {}).value, 10) || 0));
+      const ws = Object.assign({ w: 0, h: 0, max: false }, cfg().winSize || {});
+      debounceSave({ winSize: { w: num('bdWinW', 7680), h: num('bdWinH', 4320), max: !!ws.max } }, 500);
+      return;
+    }
+    if (t.id === 'bdJvm') { debounceSave({ jvmArgs: t.value.trim() }, 600); return; }
+    if (t.id === 'bdGameArgs') { debounceSave({ gameArgs: t.value.trim() }, 600); return; }
+    if (t.id === 'bdPreCmd') { debounceSave({ preLaunchCmd: t.value.trim() }, 600); return; }
+    if (t.id === 'bdCustomSrc') { debounceSave({ customSource: t.value.trim() }, 600); return; }
+    if (t.id === 'bdProxyUrl') { debounceSave({ proxyUrl: t.value.trim() }, 700); return; }
+    if (t.id === 'bdDlThreads') {
+      const v = Math.max(1, Math.min(64, parseInt(t.value, 10) || 8));
+      debounceSave({ dlThreads: v }, 500);
+      return;
+    }
+    if (t.id === 'bdSpeedLimit') {
+      const v = Math.max(0, Math.min(100000, parseInt(t.value, 10) || 0));
+      debounceSave({ speedLimit: v }, 500);
+      return;
+    }
   }
   function onSheetChange(e) {
     const t = e.target;
@@ -1607,9 +1981,70 @@
       return;
     }
     if (t.id === 'bdVol') playSfx('click');
+    if (t.id === 'bdProcPrio') { saveCfg({ procPriority: t.value }); return; }
   }
 
   /* ---------------- 各种点击动作 ---------------- */
+  /* 设置页里几个异步动作（1.4.16）都放在这里，逻辑尽量薄 —— 重活全在主进程 */
+  async function bdPing(auto) {
+    const out = document.getElementById('bdPingOut');
+    if (out) out.innerHTML = '正在测速…（8 秒超时）';
+    const [ro, rb] = await Promise.all([
+      window.lmc.pingSource('https://launchermeta.mojang.com/mc/game/version_manifest_v2.json').catch(() => null),
+      window.lmc.pingSource('https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json').catch(() => null)
+    ]);
+    const txt = (r) => (r && r.ok) ? ('<b>' + r.ms + ' ms</b>') : '<b class="bd-bad">连不上</b>';
+    if (out) out.innerHTML = 'Mojang 官方 ' + txt(ro) + ' · BMCLAPI 镜像 ' + txt(rb);
+    if (!auto) return;
+    let pick = null;
+    if (ro && ro.ok && rb && rb.ok) pick = ro.ms <= rb.ms ? 'official' : 'bmclapi';
+    else if (ro && ro.ok) pick = 'official';
+    else if (rb && rb.ok) pick = 'bmclapi';
+    if (!pick) { toast('两个源都连不上，检查一下网络或代理', 'error'); return; }
+    markSeg('source', pick);
+    await saveCfg({ source: pick });
+    toast('已切到' + (pick === 'official' ? 'Mojang 官方源' : ' BMCLAPI 镜像'));
+  }
+  async function bdProxyTest() {
+    const out = document.getElementById('bdProxyOut');
+    if (out) out.textContent = '正在测试…';
+    const r = await window.lmc.proxyTest().catch(() => null);
+    if (!out) return;
+    if (!r) { out.textContent = '测试失败（主进程没有响应）。'; return; }
+    if (r.ok) out.innerHTML = '可以连上。实际走的是：<b>' + esc(r.via || 'DIRECT') + '</b>';
+    else out.innerHTML = '连不上。实际走的是：<b>' + esc(r.via || (r.error || '未知')) + '</b> —— 检查地址与端口，或者改回「跟随系统」。';
+  }
+  async function bdBackupNow(el) {
+    if (el) { el.disabled = true; el.textContent = '备份中…'; }
+    const r = await window.lmc.savesBackup().catch(() => null);
+    if (el) { el.disabled = false; el.textContent = '立即备份'; }
+    if (!r || !r.ok) { toast('备份失败：' + ((r && r.error) || '未知错误'), 'error'); return; }
+    if (!r.count) { toast('没有找到可备份的存档', 'warn'); return; }
+    toast('已备份 ' + r.count + ' 个存档（共 ' + r.total + ' 个）');
+    loadBackupPane();
+  }
+  async function bdClearCache(el) {
+    if (typeof askConfirm !== 'function') return;
+    const ok = await askConfirm('清理下载缓存与图标缓存？', {
+      detail: '只删缓存，不会碰存档、模组、账户和皮肤。下次下载会重新拉取。', okText: '清理'
+    });
+    if (!ok) return;
+    if (el) el.disabled = true;
+    const r = await window.lmc.clearCache().catch(() => null);
+    if (el) el.disabled = false;
+    if (!r || !r.ok) { toast('清理失败：' + ((r && r.error) || '未知错误'), 'error'); return; }
+    toast('已清理 ' + (r.freed || 0) + ' 个缓存目录 · ' + Math.round((r.bytes || 0) / 1048576) + ' MB');
+  }
+  async function bdLogClear(el) {
+    if (typeof askConfirm !== 'function') return;
+    const ok = await askConfirm('清空所有日志文件？', { detail: 'latest.log 也会被删掉；排查问题前别清。', okText: '清空', danger: true });
+    if (!ok) return;
+    if (el) el.disabled = true;
+    const r = await window.lmc.logClear().catch(() => null);
+    if (el) el.disabled = false;
+    if (!r || !r.ok) { toast('清空失败', 'error'); return; }
+    toast('已清空 ' + (r.count || 0) + ' 个日志文件');
+  }
   async function sheetAction(act, el) {
     if (act === 'preview') { playSfx('launch'); return; }
     /* 自定义控件（1.4.13）：先把设置页关掉，再回主菜单进调整模式 ——
@@ -1689,12 +2124,106 @@
     if (act === 'invno') { await inviteAnswer(false); return; }
     /* ---- 关于 / 诊断页签 ---- */
     if (act === 'chkupd') { checkUpdNow(); return; }
+    /* 1.4.21：更新包就地下载（不再跳官网）。
+       upddl   = 开始 / 重试（host 看当前在哪个容器里）
+       updcancel / updswap / updrun / updreveal = 取消、原地替换重启、跑安装向导、开文件夹 */
+    if (act === 'upddl') {
+      UPB.host = document.querySelector('.bd-sheet.bd-mc') ? 'mc' : 'set';
+      const d2 = (UPB.dl && (UPB.dl.phase === 'error' || UPB.dl.phase === 'done')) ? UPB.dl.d : pickUpdDl(UPB.info || BD.upd || {});
+      startUpdDownload(d2);
+      return;
+    }
+    if (act === 'updnow') { openUpdDlDialog(); return; }
+    if (act === 'updcancel') {
+      const r = await window.lmc.updateCancel().catch(() => null);
+      if (r && !r.ok) toast(r.error || '当前没有下载任务', 'warn');
+      return;
+    }
+    if (act === 'updswap') {
+      const r = UPB.dl && UPB.dl.r;
+      if (!r) return;
+      const rr = await window.lmc.updateSelfReplace({ path: r.path, sha256: r.sha256 || '' }).catch(() => null);
+      if (!rr || !rr.ok) { toast('自动更新失败：' + ((rr && rr.error) || '未知错误'), 'error'); return; }
+      if (typeof advUnlock === 'function') advUnlock('upd_swap');   /* 进度「自我进化」 */
+      toast('即将关闭启动器，用新版本覆盖并重新打开…', 'ok');
+      setTimeout(() => window.lmc.updateQuit(), 1200);
+      return;
+    }
+    if (act === 'updrun') {
+      const r = UPB.dl && UPB.dl.r;
+      if (!r) return;
+      const rr = await window.lmc.updateRun({ path: r.path }).catch(() => null);
+      if (!rr || !rr.ok) toast('无法运行安装程序：' + ((rr && rr.error) || '未知错误'), 'error');
+      else toast('已启动安装程序，按提示完成更新', 'ok');
+      return;
+    }
+    if (act === 'updreveal') {
+      const r = UPB.dl && UPB.dl.r;
+      if (r) window.lmc.updateReveal({ path: r.path }).catch(() => {});
+      return;
+    }
     if (act === 'opendl') { openDownloadPage(); return; }
     if (act === 'diagdir') {
       const b = document.getElementById('btnDiagOpenDir');
       if (b) b.click();
       return;
     }
+    /* ---- 1.4.16 设置页新增动作 ----
+       这一整块**没有一处** gotoPage / closeSheet 到普通页面：全是弹层内部跳转、
+       系统目录、或者主进程接口。用户点的任何按钮都停在基岩版界面里。 */
+    if (act === 'setback') { settingsBack(); return; }
+    if (act === 'javapick') { openSetSub('java'); return; }
+    if (act === 'javadetect') {
+      if (el) el.disabled = true;
+      const list = await window.lmc.detectJava().catch(() => null);
+      if (el) el.disabled = false;
+      const n = Array.isArray(list) ? list.length : 0;
+      toast(n ? '检测到 ' + n + ' 个 Java' : '没检测到 Java，可以点下面的按钮装一个', n ? 'ok' : 'warn');
+      if (BD.sub === 'java') loadJavaPane();
+      return;
+    }
+    if (act === 'licenses') { openSetSub('licenses'); return; }
+    if (act === 'opengh') {
+      window.lmc.openUrl('https://github.com/irwhghfqehfhrfhfhe/XLC-CE').catch(() => toast('打不开浏览器', 'error'));
+      return;
+    }
+    if (act === 'opendoc') { openDownloadPage(); return; }
+    if (act === 'jvdl8' || act === 'jvdl17' || act === 'jvdl21') {
+      jvDownload(act === 'jvdl8' ? 8 : (act === 'jvdl17' ? 17 : 21));
+      return;
+    }
+    if (act === 'ping' || act === 'pingauto') { bdPing(act === 'pingauto'); return; }
+    if (act === 'proxytest') { bdProxyTest(); return; }
+    if (act === 'backupnow') { bdBackupNow(el); return; }
+    if (act === 'backupdir') { window.lmc.savesBackupOpen().catch(() => {}); return; }
+    if (act === 'dataopendir') { window.lmc.dataOpenDir().catch(() => {}); return; }
+    if (act === 'gameopendir') { window.lmc.openPath(cfg().gameDir || '').catch(() => {}); return; }
+    if (act === 'clearcache') { bdClearCache(el); return; }
+    if (act === 'exportcfg') {
+      const r = await window.lmc.exportConfig().catch(() => null);
+      if (r && r.ok) toast('设置已导出到 ' + (r.path || '你选的位置'));
+      else if (r && !r.canceled) toast('导出失败：' + (r.error || '未知错误'), 'error');
+      return;
+    }
+    if (act === 'importcfg') {
+      if (typeof askConfirm === 'function' &&
+          !(await askConfirm('从文件导入设置？', { detail: '会覆盖同名的偏好项（下载源 / 内存 / 界面等），账户与好友不受影响。', okText: '选择文件' }))) return;
+      const r = await window.lmc.importConfig().catch(() => null);
+      if (!r) { toast('导入失败', 'error'); return; }
+      if (r.ok) { toast('已导入 ' + (r.count || 0) + ' 项设置'); repaintSettings(); }
+      else if (!r.canceled) toast('导入失败：' + (r.error || '未知错误'), 'error');
+      return;
+    }
+    if (act === 'diagbundle') {
+      if (el) { el.disabled = true; el.textContent = '导出中…'; }
+      const r = await window.lmc.diagBundle().catch(() => null);
+      if (el) { el.disabled = false; el.textContent = '导出…'; }
+      if (r && r.ok) toast('诊断包已导出（' + r.files + ' 个文件）');
+      else if (r && !r.canceled) toast('导出失败：' + (r.error || '未知错误'), 'error');
+      return;
+    }
+    if (act === 'logopendir') { window.lmc.logOpenDir().catch(() => {}); return; }
+    if (act === 'logclear') { bdLogClear(el); return; }
     /* ---- 游戏页 · 插件页签（跟普通模式「插件」页走同一套 IPC） ---- */
     if (act === 'plugrefresh') { loadPlugins(); return; }
     /* ---- 游戏页 · 实例页签（1.4.15） ---- */
@@ -1738,6 +2267,7 @@
     if (byId('bdQuit')) byId('bdQuit').addEventListener('click', () => openSheet('quit'));
     /* 1.4.14 左下角：实例角标（点开就地换版本）/ 标语（点一下换一句）/ 下载进度（点进下载页） */
     if (byId('bdInst')) byId('bdInst').addEventListener('click', () => openSheet('vers'));
+    if (byId('bdAdv')) byId('bdAdv').addEventListener('click', () => openSheet('adv'));
     if (byId('bdSplash')) byId('bdSplash').addEventListener('click', () => splashNext());
     if (byId('bdDlBar')) byId('bdDlBar').addEventListener('click', () => {
       closeSheet();
@@ -1819,6 +2349,19 @@
       /* ---- 实例页签里的行内动作（设为当前 / 启动 / 改名 / 目录 / 删除 / 展开基座，1.4.15） ---- */
       const ia = e.target.closest('[data-iact]');
       if (ia) { instAct(ia); return; }
+      /* 设置内的「返回上一级」：二级页 → 列表；列表 → 关掉设置（仍是基岩版主菜单） */
+      const sb = e.target.closest('[data-setback]');
+      if (sb) { settingsBack(); return; }
+      /* 二级页「选择 Java」里点一行 = 用它（空字符串 = 改回自动挑选） */
+      const ju = e.target.closest('[data-juse]');
+      if (ju) {
+        const p = ju.dataset.juse || '';
+        saveCfg({ javaPath: p }).then(() => {
+          toast(p ? '已改用 ' + p : '已改回自动挑选');
+          settingsBack();
+        });
+        return;
+      }
       const tab = e.target.closest('.bd-tab');
       if (tab) { paintTab(tab.dataset.tab); return; }
       /* 游戏页的宽页签：游戏 / 插件 */
@@ -1923,6 +2466,8 @@
       /* 插件面板开着的时候，Esc 先退回插件列表（跟游戏里「Esc = 上一级」一个意思），
          再按一次才关弹层 */
       if (root && root.classList.contains('on') && BD.plug) { plugPaneRestore(); return; }
+      /* 设置里的二级页（选 Java / 看许可）：Esc 先退回设置列表，再按一次才关弹层 */
+      if (root && root.classList.contains('on') && BD.kind === 'settings' && BD.sub) { settingsBack(); return; }
       if (root && root.classList.contains('on')) { closeSheet(); return; }
       const vp = document.getElementById('bdVerPanel');
       if (vp && vp.classList.contains('on')) { closeVers(); return; }
@@ -1952,6 +2497,24 @@
         if (DL_RES[DL.cat]) return;      /* 资源列表装完不用重绘（会把翻到的页码顶回第一页） */
         setTimeout(() => { if (isOn()) dlRender(); }, 1200);
         setTimeout(() => { if (isOn()) dlRender(); }, 3200);
+      });
+    } catch (_) {}
+
+    /* 启动后自动检测到新版本：基岩模式下直接弹游戏里那种对话框（1.4.17）。
+       普通模式不接这条 —— 那边 renderer 自己的 toast 照旧。 */
+    try {
+      window.lmc.on('update:available', (info) => { if (isOn()) openUpdDialog(info); });
+    } catch (_) {}
+    /* 1.4.21：更新包下载进度（主进程推的是同一份事件，普通模式那边也在听） */
+    try {
+      window.lmc.on('update:progress', (p) => {
+        if (!p || !UPB.dl || !UPB.dlRunning) return;
+        if (p.phase === 'downloading' || p.phase === 'start') {
+          UPB.dl.pct = typeof p.pct === 'number' ? p.pct : 0;
+          if (p.got != null) UPB.dl.got = p.got;
+          if (p.total != null) UPB.dl.total = p.total;
+          paintUpdDl();
+        }
       });
     } catch (_) {}
 
@@ -2357,8 +2920,25 @@
      跟普通界面「设置 → 版本更新」那张卡做的是同一件事（同一个 update:check 接口），
      只是结果自己渲染成基岩版样式 —— 不去动 #updResult / #updState 那些原生节点，
      免得两边互相覆盖。 */
-  const UPB = { info: null, busy: false };
+  /* 1.4.21：更新包就地下载。dl 记录这一次下载的全部状态，弹窗 / 设置页两边共用 ——
+     关掉弹窗下载不会停，下次打开「更新」还能接着看进度。
+     host：'mc' = 游戏风格弹窗里画，'set' = 设置 → 更新页里画 */
+  const UPB = { info: null, busy: false, shown: '', dl: null, host: '' };
   const UPD_DEFAULT_PAGE = 'https://xlc-ce-launcher.app.workbuddy.host/download.html?sharecode=FTJRRJTHES';
+
+  /* 挑这台机器该下哪个包：便携版拿 portable（能原地替换），安装版拿 setup（走安装向导）。
+     清单没标 kind 就按文件名猜；只有一种 exe 时才兜底 —— 别拿 setup 去覆盖便携版文件。 */
+  function pickUpdDl(info) {
+    const list = ((info && info.downloads) || []).filter(d => /\.exe$/i.test(String(d.name || '')));
+    if (!list.length) return null;
+    const want = cfg().portableMode ? /portable|便携/i : /setup|install|安装/i;
+    return list.find(d => want.test(String(d.kind || '')) || want.test(String(d.name || ''))) ||
+      (list.length === 1 ? list[0] : null);
+  }
+  function fmtMB(n) {
+    const v = Number(n) || 0;
+    return v >= 1048576 ? (v / 1048576).toFixed(1) + ' MB' : Math.max(0, Math.round(v / 1024)) + ' KB';
+  }
   function updState(kind, text) {
     const st = document.getElementById('bdUpdState');
     if (st) st.className = 'bd-upd-state' + (kind ? ' ' + kind : '');
@@ -2400,11 +2980,178 @@
       return;
     }
     updState('new', '发现新版本 ' + info.latest);
+    const dl = pickUpdDl(info);
     box.innerHTML = '<div class="bd-upd-box new"><b>发现新版本 ' + esc(info.latest) + '（当前 ' + esc(info.current || '—') + '）</b>' +
-      '<p>去官网下载页下新版本，装好就是新版了。</p>' +
+      '<p>' + (dl ? '可以直接在这里下载，下完一键更新，不用去官网。' : '这一版没有可自动下载的安装包，请打开下载页手动下载。') + '</p>' +
       (info.notes ? '<div class="bd-upd-notes">' + esc(info.notes) + '</div>' : '') +
-      '<div class="bd-upd-acts"><button type="button" class="bd-btn bd-green" data-act="opendl" data-sfx="click">前往下载页</button></div></div>';
+      '<div class="bd-upd-acts">' +
+        (dl ? '<button type="button" class="bd-btn bd-green" data-act="upddl" data-sfx="click">下载并更新' +
+          (dl.size ? ' <span class="bd-dl-size">' + esc(dl.size) + '</span>' : '') + '</button>' : '') +
+        '<button type="button" class="bd-btn" data-act="opendl" data-sfx="click">打开下载页</button>' +
+      '</div>' +
+      '<div class="bd-upd-dl" id="bdUpdDl"></div></div>';
+    if (UPB.dl) renderUpdDl();
   }
+
+  /* ---------- 更新包就地下载（1.4.21） ----------
+     「发现新版本」之后不跳官网：直接下到本机，校验完一键替换。
+     两处画同一份进度：弹窗（发现更新时第一眼看到的）与 设置 → 更新（随时能回来的地方）。
+     共用 UPB.dl —— 弹窗点「后台下载」关掉后下载继续跑，回头还能接上。 */
+  function updDlBox() { return document.getElementById('bdUpdDl'); }
+  function updDlInner() {
+    const s = UPB.dl;
+    if (!s) return '';
+    const pct = Math.max(0, Math.min(100, Math.round(s.pct || 0)));
+    if (s.phase === 'error') {
+      return '<div class="bd-prog err"><i style="width:0"></i></div>' +
+        '<div class="bd-prog-tx">' + (s.cancelled ? '已取消下载。' : '下载失败：' + esc(s.error || '未知错误')) + '</div>' +
+        '<div class="bd-prog-acts">' +
+          '<button type="button" class="bd-btn bd-green" data-act="upddl" data-sfx="click">重试</button>' +
+          '<button type="button" class="bd-btn" data-act="opendl" data-sfx="click">打开下载页</button>' +
+        '</div>';
+    }
+    if (s.phase === 'done') {
+      const r = s.r || {};
+      /* 能不能原地替换看**下到的这个包**：setup 只能跑安装向导 */
+      const port = /portable/i.test(String(r.name || s.d.name || ''));
+      return '<div class="bd-prog done"><i style="width:100%"></i></div>' +
+        '<div class="bd-prog-tx">已下载并通过校验：' + esc(r.name || s.d.name) +
+          (r.size ? '（' + fmtMB(r.size) + '）' : '') + '</div>' +
+        '<div class="bd-prog-path">' + esc(r.path || '') + '</div>' +
+        '<div class="bd-prog-acts">' +
+          (port
+            ? '<button type="button" class="bd-btn bd-green" data-act="updswap" data-sfx="click">立即重启并更新</button>'
+            : '<button type="button" class="bd-btn bd-green" data-act="updrun" data-sfx="click">运行安装程序</button>') +
+          '<button type="button" class="bd-btn" data-act="updreveal" data-sfx="click">打开文件夹</button>' +
+        '</div>' +
+        '<div class="bd-prog-note">' + (port
+          ? '会关掉启动器、用新版本覆盖当前程序文件，然后自己重新打开。XLC数据 原样保留。'
+          : '安装向导会保留你的游戏目录、存档与设置。') + '</div>';
+    }
+    return '<div class="bd-prog"><i id="bdProgBar" style="width:' + pct + '%"></i></div>' +
+      '<div class="bd-prog-tx" id="bdProgTx">正在下载 ' + esc(s.d.name) + ' · ' + (s.pct >= 0 ? pct + '%' : '连接中') +
+        (s.total ? '（' + fmtMB(s.got) + ' / ' + fmtMB(s.total) + '）' : '') + '</div>' +
+      '<div class="bd-prog-acts">' +
+        '<button type="button" class="bd-btn" data-act="updcancel" data-sfx="back">取消下载</button>' +
+        (UPB.host === 'mc' ? '<button type="button" class="bd-btn" data-close data-sfx="back">后台下载</button>' : '') +
+      '</div>';
+  }
+  function renderUpdDl() {
+    const box = updDlBox();
+    if (box) box.innerHTML = updDlInner();
+  }
+  /* 进度推送只改数字与宽度 —— 整块重画会把按钮的点击、焦点都打断 */
+  function paintUpdDl() {
+    const s = UPB.dl;
+    if (!s || s.phase === 'done' || s.phase === 'error') return;
+    const pct = Math.max(0, Math.min(100, Math.round(s.pct || 0)));
+    const bar = document.getElementById('bdProgBar');
+    const tx = document.getElementById('bdProgTx');
+    if (bar) bar.style.width = pct + '%';
+    if (tx) tx.textContent = '正在下载 ' + s.d.name + ' · ' + (s.pct >= 0 ? pct + '%' : '连接中') +
+      (s.total ? '（' + fmtMB(s.got) + ' / ' + fmtMB(s.total) + '）' : '');
+  }
+  async function startUpdDownload(d) {
+    if (!d || !d.url) { toast('这一版没有可下载的安装包，请打开下载页', 'warn'); return; }
+    if (UPB.dlRunning) { toast('已有一个下载任务在进行中', 'warn'); return; }
+    UPB.dl = { d, pct: 0, got: 0, total: 0, phase: 'start', r: null, error: '', cancelled: false };
+    UPB.dlRunning = true;
+    renderUpdDl();
+    let r;
+    try { r = await window.lmc.updateDownload({ url: d.url, name: d.name, sha256: d.sha256 || '' }); }
+    catch (e) { r = { ok: false, error: e.message || String(e) }; }
+    UPB.dlRunning = false;
+    if (!r || !r.ok) {
+      UPB.dl.phase = 'error';
+      UPB.dl.error = (r && r.error) || '未知错误';
+      UPB.dl.cancelled = !!(r && r.cancelled);
+      if (updDlBox()) renderUpdDl();
+      else toast(UPB.dl.cancelled ? '已取消下载' : '下载失败：' + UPB.dl.error, UPB.dl.cancelled ? 'warn' : 'error');
+      return;
+    }
+    UPB.dl.phase = 'done';
+    UPB.dl.r = r;
+    if (updDlBox()) renderUpdDl();
+    else toast('更新包已下载完成，打开「设置 → 更新」即可安装', 'ok');
+  }
+  /* 从弹窗的「立即更新」进来：把弹窗正文换成下载进度，不跳官网 */
+  function openUpdDlDialog() {
+    const info = UPB.info || BD.upd || {};
+    const d = pickUpdDl(info);
+    if (!d) { openDownloadPage(); return; }
+    UPB.host = 'mc';
+    const sheet = document.getElementById('bdSheet');
+    if (sheet) {
+      sheet.className = 'bd-sheet bd-mc';
+      sheet.innerHTML = mcUpdDlHTML(info);
+    }
+    startUpdDownload(d);
+  }
+
+  /* ---------------- 更新弹窗（1.4.17） ----------------
+     只在基岩模式下弹：跟游戏里那张对话框同一副骨架 ——
+     顶部一条标题栏（右侧一个叉）、中间一张带边框的图、下面正文、底部两颗等宽按钮。
+     1.4.21：绿键「立即更新」不再是打开官网，而是就地下载新版本（下完再一键替换）。 */
+  function mcUpdHTML(info) {
+    const o = info || {};
+    const cur = o.current || cfg().appVersion || '—';
+    const lat = o.latest || '—';
+    const notes = String(o.notes || '').trim();
+    const hls = Array.isArray(o.highlights) ? o.highlights : [];
+    /* notes 里可能有换行：一段一段拆成 <p>，别整块挤成一坨 */
+    const paras = (notes ? notes.split(/\n{2,}/) : []).map(p =>
+      '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
+    return '<div class="bd-mc-title"><span>有更新可用</span>' +
+        '<button type="button" class="bd-mc-x" data-close data-sfx="back" aria-label="关闭">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
+        '</button></div>' +
+      '<div class="bd-mc-body">' +
+        '<div class="bd-mc-img"><img src="../assets/icon.png" alt="XLC CE Launcher" draggable="false"></div>' +
+        '<div class="bd-mc-txt">' +
+          '<p class="bd-mc-ver"><b>' + esc(lat) + '</b><i>当前 ' + esc(cur) + '</i></p>' +
+          paras +
+          (hls.length ? '<ul class="bd-mc-hl">' + hls.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="bd-mc-acts">' +
+        '<button type="button" class="bd-mc-btn" data-close data-sfx="back">取消</button>' +
+        '<button type="button" class="bd-mc-btn bd-mc-green" data-act="updnow" data-sfx="click">立即更新</button>' +
+      '</div>';
+  }
+  /* 点了「立即更新」之后的同一个弹窗：标题变「正在更新」，正文换成进度，
+     按钮全在 #bdUpdDl 里（取消 / 后台下载 / 重启并更新） */
+  function mcUpdDlHTML(info) {
+    const o = info || {};
+    const cur = o.current || cfg().appVersion || '—';
+    const lat = o.latest || '—';
+    return '<div class="bd-mc-title"><span>正在更新</span>' +
+        '<button type="button" class="bd-mc-x" data-close data-sfx="back" aria-label="关闭">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
+        '</button></div>' +
+      '<div class="bd-mc-body">' +
+        '<div class="bd-mc-img"><img src="../assets/icon.png" alt="XLC CE Launcher" draggable="false"></div>' +
+        '<div class="bd-mc-txt">' +
+          '<p class="bd-mc-ver"><b>' + esc(lat) + '</b><i>当前 ' + esc(cur) + '</i></p>' +
+          '<div class="bd-mc-dl" id="bdUpdDl"></div>' +
+        '</div>' +
+      '</div>';
+  }
+  /* 同一版本只弹一次（自动检测 + 手动检测可能都会走到这里） */
+  function openUpdDialog(info) {
+    if (!info || !info.hasUpdate) return false;
+    if (!isOn()) return false;                       /* 只在基岩模式下弹 */
+    const v = String(info.latest || '');
+    if (UPB.shown === v) return false;
+    /* 正在别的弹层里（装游戏、联机、改名字…）先别打断，等用户自己出来；
+       「设置 → 更新」里手动点检测是例外 —— 那正是用户主动要看的。 */
+    if (BD.kind && BD.kind !== 'upd' && BD.kind !== 'settings') return false;
+    UPB.shown = v;
+    UPB.info = info;
+    BD.upd = info;
+    openSheet('upd');
+    return true;
+  }
+
   async function checkUpdNow() {
     if (UPB.busy) return null;
     UPB.busy = true;
@@ -2418,7 +3165,9 @@
     UPB.info = info;
     /* 检测期间可能已经把弹层关了 —— renderUpd 自己会做空保护 */
     renderUpd(info);
-    if (info && info.ok && info.hasUpdate) toast('发现新版本 ' + info.latest + '，可在「关于」里更新', 'warn');
+    /* 发现新版本：基岩模式下按游戏里那种对话框弹出来（没弹成才退回 toast） */
+    if (info && info.ok && info.hasUpdate && openUpdDialog(info)) return info;
+    if (info && info.ok && info.hasUpdate) toast('发现新版本 ' + info.latest + '，可在「更新」里打开下载页', 'warn');
     return info;
   }
   /* 进「关于」页签：有结果就重画，没有就先看主进程缓存的（不主动联网，免得每次开设置都打一次网络） */
@@ -2703,7 +3452,10 @@
     '联机不用端口映射！', '启动器也会全屏！', '没事别点「全部复位」！',
     '嘘…… 3D 角色是能拖的', '没有 NBT 就没有世界！', '别忘了备份存档！',
     'Java 8 也是 Java！', '基岩版也能改控件大小！', '按住 Shift 可以跑！',
-    '这不是基岩版，是像基岩版！', '由 100% 纯启动器制成！', '下载页里有 Java！'
+    '这不是基岩版，是像基岩版！', '由 100% 纯启动器制成！', '下载页里有 Java！',
+    /* 1.4.20：CE 版 = 试验田。中间那个换行是给标语宽度留的断点 ——
+       不写的话 171px 宽会在「反 / 响」中间硬折，看着像错字 */
+    '好点子先在 CE 版试，\n反响好了才进正式版！'
   ];
   /* 节日彩蛋：按「月-日」命中，命中时排在前面 */
   const SPLASH_FEST = {
@@ -2738,6 +3490,12 @@
     const key = splashToday();
     return (SPLASH_FEST[key] || []).concat(SPLASH_BASE);
   }
+  /* 长标语（去换行后 > 13 字）挂 .long：字号收一档、宽度上限放宽。
+     窄屏（≤820px）那条规则把 .bd-splash 压到 110px，长句会被再折一次并劈开词。 */
+  function splashMarkLong(el, text) {
+    const n = String(text || '').replace(/\n/g, '').length;
+    el.classList.toggle('long', n > 13);
+  }
   function paintSplash() {
     const el = document.getElementById('bdSplash');
     if (!el) return '';
@@ -2747,6 +3505,7 @@
       /* 锁定的标语：不走随机、点也不换 */
       el.classList.add('lock');
       el.textContent = lock;
+      splashMarkLong(el, lock);
       el.title = '今天的标语就这一句，明天见';
       return lock;
     }
@@ -2758,6 +3517,7 @@
     if (list.length > 1 && i === splashIdx) i = (i + 1) % list.length;
     splashIdx = i;
     el.textContent = list[i];
+    splashMarkLong(el, list[i]);
     return list[i];
   }
   /* 点标语换一句；锁定日直接不理 */
@@ -2795,6 +3555,20 @@
     cl.add('bd-sky-' + v);
     BD.sky = v;
     return v;
+  }
+
+  /* 界面密度 / 缩放（1.4.16）：挂在 body 上，启动器所有页面一起跟着变。
+     缩放走 Chromium 的页面缩放（win:zoom → setZoomFactor），**不用 CSS zoom**：
+     CSS zoom 会把 100vh 的满屏层一起放大、底部溢出被裁掉（实测 125% 时 672→840px）。 */
+  function applyUiDensity() {
+    const c = cfg();
+    const d = c.uiDensity || 'normal';
+    const s = Math.max(80, Math.min(150, Number(c.uiScale) || 100));
+    const cl = document.body.classList;
+    cl.toggle('ui-dense', d === 'compact');
+    cl.toggle('ui-loose', d === 'loose');
+    document.body.style.zoom = '';
+    try { window.lmc.setUiZoom(s / 100); } catch (_) {}
   }
 
   /* ---------------- ③ 常驻下载进度 ----------------
@@ -2866,6 +3640,16 @@
       btn.classList.toggle('empty', !v);
       btn.title = v ? ('当前实例：' + el.textContent + ' · 点一下换版本') : '还没有选版本 · 点一下看列表';
     }
+  }
+  /* 左下角「成就 N / 13」：解锁变化时 renderer 的 advUnlock 会喊一声（1.4.23） */
+  function paintAdv() {
+    const n = document.getElementById('bdAdvN');
+    if (!n) return;
+    let ap = { got: 0, total: 0 };
+    try { if (typeof advState === 'function') ap = advState().progress; } catch (_) {}
+    n.textContent = (ap.got || 0) + ' / ' + (ap.total || 0);
+    const b = document.getElementById('bdAdv');
+    if (b) b.title = '成就 · 已解锁 ' + (ap.got || 0) + ' / ' + (ap.total || 0) + ' 条';
   }
   function versBody() {
     const list = pickInsts(), cur = curVer();
@@ -3060,6 +3844,7 @@
     const first = document.body.dataset.bdBound !== '1';
     if (first) { document.body.dataset.bdBound = '1'; bind(); }
     if (!BD.spin) { BD.spin = true; spinPano(); }
+    applyUiDensity();
     cornerStage();
     if (first) markChips();
     /* 1.4.14：标语 / 背景 / 下载进度 —— 标语每次进主菜单换一句（跟游戏一样随机），
@@ -3113,6 +3898,9 @@
     setAct,
     invite: showInvite,      /* renderer 的 showInviteDialog 在基岩版主题下把收到的邀请交给这里 */
     inviteState: () => ({ cur: !!INV.cur, queue: INV.queue.length }),
+    /* 1.4.23：成就面板（左下角那颗 + 自测脚本共用） */
+    adv: () => openSheet('adv'),
+    paintAdv,
     socPresence: () => socPres,
     dl: dlRefresh,           /* gotoPage 切到基岩版下载页时调一次 */
     dlCat: (c) => dlPick(c || 'release'),
@@ -3146,6 +3934,25 @@
         sel: LE.sel,
         items: LE_ITEMS.map(it => it[0]),
         data: (() => { try { return JSON.parse(JSON.stringify(leStore())); } catch (_) { return {}; } })()
+      })
+    },
+    /* 1.4.21：更新包就地下载 —— 界面与验收脚本共用同一套入口 */
+    upd: {
+      set: (info) => { UPB.info = info; UPB.shown = String((info && info.latest) || ''); renderUpd(info); },
+      start: (d) => startUpdDownload(d),
+      pick: pickUpdDl,
+      openSheet: () => openSheet('upd'),
+      state: () => ({
+        host: UPB.host,
+        running: !!UPB.dlRunning,
+        dl: UPB.dl ? {
+          phase: UPB.dl.phase, pct: UPB.dl.pct, got: UPB.dl.got, total: UPB.dl.total,
+          error: UPB.dl.error, cancelled: !!UPB.dl.cancelled,
+          name: UPB.dl.d && UPB.dl.d.name,
+          file: UPB.dl.r && UPB.dl.r.path,
+          size: UPB.dl.r && UPB.dl.r.size,
+          sha256: UPB.dl.r && UPB.dl.r.sha256
+        } : null
       })
     },
     debug: () => ({
